@@ -322,8 +322,9 @@ warning in the docs and the script header.
   with the failed test, bites not acted on); `wow.py --check-audio` answers "does sound reach us?".
 - **The chat's line pitch is measured, not trusted** (16 px with a smaller font, not chat.json's 18 -
   cut wrong, the box never lines up and catches are missed, EH#52) - but **only off 4+ lines** (one
-  line "measures" 10, three 21), and **the line cut stays put** while it is still in a gap (a cut
-  that hops 4 px between looks loses the box; EH#54). Loot green is **fully saturated**
+  line "measures" 10, three 21), **only when the box fails to line up** (icon lines are taller: a
+  box that reads fine at 18 measured 21, EH#55), and **the line cut stays put** while it is still
+  in a gap (a cut that hops 4 px between looks loses the box; EH#54). Loot green is **fully saturated**
   (S >= 200): guild chat is green too, but S 191.
 - **Success rate** = casts that **caught** / casts that ended - never key presses (16 pressed, 4
   caught read as 76%). Each reel-in waits up to 6 s and is filed caught (loot line; no chat = no

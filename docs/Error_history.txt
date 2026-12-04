@@ -1844,3 +1844,28 @@ Fix: core/text_feed.py - estimate_pitch() answers only from 4+ lines; a new pict
 Lesson: A PERIOD NEEDS REPEATS TO BE MEASURED. One line of text has a period too - its letters'.
   And WHEN SEVERAL ANSWERS ARE EQUALLY GOOD, PICK THE SAME ONE AS LAST TIME: "the emptiest row"
   among five almost-empty rows is noise, and an answer chosen by noise changes between frames.
+
+
+55. The chat reader switched to a "measured" pitch on a chat that was reading fine, and missed
+    every catch for 1.7 minutes.
+Symptom: Zel, 2026-12-04, with a screenshot of "You receive loot: [Raw Rainbow Fin Albacore]":
+  "Caught this but the program didnt detect it as a catch." The run's log: 0 caught, three
+  reel-ins filed as "nothing", and "chat: the lines are 36 px apart, not 18" one second in.
+Diagnosis: the reader measured the pitch on EVERY look until a measurement agreed with the one in
+  use, and switched after two agreeing looks. Zel's chat held a friend going offline and coming
+  online - lines with an icon, 4-6 px taller - so the box was spaced 19-24 px, and its own spacing
+  really is about 21 (the gap rows at 21 hold 2-3% of the ink, at 18 about 60%). No measurement
+  of one picture can tell the font's 18 from that; the static box at the start voted twice in
+  half a second. EH#54's 4-line minimum did not help: the box had 8 lines.
+  Tried and dropped: finding each line by its own gaps instead of a fixed pitch. It read this
+  screenshot perfectly, but a line fading out at the top moved its cut, and on the 23-19-12
+  recording old loot lines were counted again (6 catches for 3).
+Fix: wow.py's ChatReader measures only on a look where the box did NOT line up with the last one
+  (never the first look), and a look that reads new lines where they belong clears the votes. A
+  wrong pitch shows itself by the box not lining up; a right one with a few odd lines in the box
+  lines up fine. Replayed: both 2026-12-03 recordings still count 8 of 8 and 3 of 3, the November
+  ones the same as before; card V-425 replays this box (the old reader switches to 21 and counts
+  nothing, the new one counts the Albacore once at 18).
+Lesson: A MEASUREMENT THAT CAN CHANGE YOUR SETTINGS NEEDS A SYMPTOM FIRST. Re-measure what you
+  were told only when something visibly goes wrong with it - otherwise every odd picture is a
+  chance to talk yourself out of a setting that worked.

@@ -163,6 +163,7 @@ Code under test: core/text_feed.py
 | V-422 | A line fading out, or a streak behind the empty top of the box, does not lose the box | test_wow_catches.py | **new** |
 | V-423 | A catch that arrives with a skill-up line in an almost empty box is counted - the pitch is not guessed from 1-3 lines | test_wow_catches.py | **new** |
 | V-424 | The line cut holds still while the top line fades, so the box never loses its place | test_wow_catches.py | **new** |
+| V-425 | Lines of uneven height (icons) never switch a box that reads fine to a 'measured' pitch | test_wow_catches.py | **new** |
 
 ### V-5xx  Image search (template matching)
 

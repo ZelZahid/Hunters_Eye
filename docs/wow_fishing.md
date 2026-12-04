@@ -78,10 +78,14 @@ detector that knows nothing about WoW, works out which lines are new:
    world behind the see-through box — dark water and bright fog alike.
 2. **Lines.** Chat lines are 18 px apart at 1080 p with WoW's default chat font — and 16 px with
    the smaller font Zel's chat had on 2026-11-25. So the pitch in `chat.json` is only the starting
-   guess: `wow.py` measures it off the chat picture (`text_feed.estimate_pitch`, about 2 ms) on
-   every look until a picture agrees with it, and again whenever the box changes, and switches when
-   two measurements in a row agree on another pitch (the log says so). It is only measured off **4
-   or more lines**: one line "measured" 10 px (the spacing of its letters), three lines 21 more
+   guess: `wow.py` measures it off the chat picture (`text_feed.estimate_pitch`, about 2 ms) **only
+   when the box does not line up with the last look**, and switches when two such looks agree on
+   another pitch with no line read in between (the log says so). A box that reads fine is never
+   re-measured: lines with an icon (a friend coming online) are 4-6 px taller, and on 2026-12-04 a
+   box with two of them measured 21 (the log said 36) where the font's pitch is 18 - the old reader,
+   which measured every look at the start, switched and missed every catch for 1.7 minutes (EH#55).
+   If your chat font is not the default, run **Set chat area** once: it measures and saves the
+   pitch. It is only measured off **4 or more lines**: one line "measured" 10 px (the spacing of its letters), three lines 21 more
    often than 18, and on 2026-12-03 each wrong switch lost a catch (EH#54). They are cut in the
    middle of the gap rows, and the cut **stays put** while it is still in a gap: with five almost
    empty rows between lines, "the emptiest" changed as old lines faded, the cut hopped 4 px and the

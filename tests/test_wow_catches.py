@@ -182,11 +182,13 @@ check(f"with only 2 or 3 lines in the box the pitch is not guessed: it stays at 
       reader.pitch == 18 and not notes)
 notes = []
 reader = wow.ChatReader(CONFIG, 18, ocr=lambda image, threshold: SNAPPER_LINE, log=notes.append)
-found = [len(reader.look(earlier(PITCH16, n), 0.25 * i)) for i, n in enumerate([3, 3, 1, 1, 0, 0])]
-check(f"started at chat.json's 18 on a box of 5 lines, it switches to 16 within two looks ({notes[:1]})",
+[reader.look(frame, 0.25 * i) for i, frame in enumerate([PITCH16, PITCH16, PITCH16])]
+check(f"a box that lines up with itself is never re-measured, even at the wrong pitch ({notes})",
+      reader.pitch == 18 and not notes)
+GUILD16 = load("chat_guild_pitch16.png")
+[reader.look(frame, 1.0 + 0.25 * i) for i, frame in enumerate([GUILD16, PITCH16])]
+check(f"two looks that do not line up, both measuring 16: it switches to 16 ({notes[:1]})",
       reader.pitch == 16 and any("16 px apart" in note for note in notes))
-check(f"...then the Snapper that arrives is counted once, when it arrives ({found})",
-      found == [0, 0, 1, 0, 0, 0])
 reader = wow.ChatReader(CONFIG, 16, ocr=lambda image, threshold: SNAPPER_LINE, log=notes.append)
 found = [len(reader.look(earlier(PITCH16, n), 0.25 * i)) for i, n in enumerate([8, 8] + ARRIVALS)]
 check(f"from an empty box: all three, one per arrival ({found})", sum(found) == 3
@@ -279,6 +281,30 @@ feed = text_feed.TextFeed(PITCH)
 feed.feed(FADING[0])
 check("0.24 s later, the top line fainter: nothing new, and not 'cannot tell'", feed.feed(FADING[1]) == [])
 check("...cut in the same place", {line.top % PITCH for line in feed.lines} == {cut[0]})
+
+print("\nV-425  Lines of uneven height (icons) never switch a box that reads fine to a 'measured' pitch")
+#Zel's chat on 2026-12-04 ("Caught this but the program didnt detect it as a catch"): friend
+#online/offline lines with an icon are 4-6 px taller, so the box above the newest lines is spaced
+#about 21 apart. The old reader measured every look at the start, switched to 21 (the live log said
+#36) within half a second, and missed every catch for 1.7 minutes.
+ICONS = load("chat_icons_zel.png")              #405x177: ... skill 17, then the Albacore loot line
+two_lines_back = ICONS.copy()
+two_lines_back[:36] = ICONS[:1].mean(axis=(0, 1)).astype(np.uint8)
+two_lines_back[36:] = ICONS[:ICONS.shape[0] - 36]
+check(f"before the catch, the box's own spacing measures 21, not the font's 18 "
+      f"({text_feed.estimate_pitch(two_lines_back)})", text_feed.estimate_pitch(two_lines_back) == 21)
+notes = []
+reader = wow.ChatReader(CONFIG, 18, ocr=lambda image, threshold: "You receive loot: [Raw Rainbow Fin Albacore]",
+                        log=notes.append)
+found = [len(reader.look(frame, 0.25 * i)) for i, frame in enumerate([two_lines_back] * 4 + [ICONS] * 3)]
+check(f"read at 18, 4 looks a second: the Albacore once, when it arrives ({found})",
+      found == [0, 0, 0, 0, 1, 0, 0])
+check(f"...and the pitch stays 18 ({notes})", reader.pitch == 18 and not notes)
+if ocr_or_skip("V-425"):
+    newest = text_feed.split_lines(ICONS, 18)[-1]
+    loot = wow.ChatReader(CONFIG, 18).read(newest.image)[0]
+    check(f"the newest line, under the icon lines, reads right with real OCR ({loot})",
+          loot is not None and loot[:3] == ("Raw Rainbow Fin Albacore", 1, True))
 
 
 print("\nL-712  Loot lines are parsed from what OCR really returns - misread brackets, stacks, junk after")

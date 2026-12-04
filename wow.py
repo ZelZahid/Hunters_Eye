@@ -685,13 +685,19 @@ class ChatReader:
     THE PITCH IS CHECKED, NOT TRUSTED: chat.json says how far apart the lines are (18 px at 1080p
     with WoW's default chat font), but a smaller chat font makes it 16, and lines cut 2 px off
     drift further off on every line - the box then stops lining up with itself and catches are
-    missed (2 of 3, on the owner's chat, 2026-11-25). So whenever the box changed (a new line, or
-    "cannot tell"), the pitch is measured off the picture (text_feed.estimate_pitch, ~2 ms; it
-    answers only when the box holds 4+ lines - off fewer it "measured" 10 and 21 and lost a catch,
-    EH#54), and when PITCH_VOTES measurements in a row agree on another pitch, reading restarts at
-    that one.
-    Until one measurement has agreed with the pitch in use, every look measures (so a wrong pitch
-    is fixed within half a second of starting, not at the first catch).
+    missed (2 of 3, on the owner's chat, 2026-11-25). So when the box does NOT line up with the
+    last look, the pitch is measured off the picture (text_feed.estimate_pitch, ~2 ms), and when
+    PITCH_VOTES such looks agree on another pitch, with no new line read in between, reading
+    restarts at that one.
+
+    ONLY WHEN THE BOX FAILS TO LINE UP - never on a box that reads fine. A real chat is not evenly
+    spaced: a line with an icon ("has come online") is 4-6 px taller, and a measurement off such a
+    box said 21 or 36 where the font's pitch is 18. Measured every look at the start, as it used
+    to be, that switched Zel's reader to 36 within a second on 2026-12-04 and every catch for the
+    next 1.7 minutes was missed (EH#55). A wrong pitch shows itself by the box not lining up; a
+    right one, with a few odd lines in the box, lines up fine. The first look after a (re)start
+    never votes: there is nothing yet for it to line up with. A wrong pitch at the very start is
+    what wow_gui.py's 'Set chat area' prevents: it measures and saves the pitch.
 
     THE AMBIGUOUS CASE: a chat box showing nothing but the same loot line, say eight Snappers in a
     row, looks exactly the same after a ninth arrives. text_feed flags that as `ambiguous`. So when
@@ -700,7 +706,7 @@ class ChatReader:
     counted once more, as "inferred". cancel() (the fish got away) drops the expectation.
     """
 
-    PITCH_VOTES = 2            #measurements in a row that must agree before the pitch is changed
+    PITCH_VOTES = 2            #looks not lining up, with no line read in between, that must agree
 
     def __init__(self, config, pitch, ocr=ocr_line, log=print, detail=None):
         self.config = config
@@ -713,11 +719,11 @@ class ChatReader:
         self.lost = False          #the last look did not line up with the one before
         self._votes = []           #the last pitch measurements that disagreed with the one in use
         self._use_pitch(pitch)
-        self.pitch_confirmed = False   #measured on every look until a picture agrees with it once
 
     def _use_pitch(self, pitch):
         self.pitch = int(pitch)
         self.feed = text_feed.TextFeed(self.pitch)
+        self._looked = False       #no vote on the first look at this pitch (nothing to line up with)
         scale = self.pitch / self.config["line_pitch"]
         self.min_green = self.config["loot_min_pixels"] * scale * scale
         self._votes = []
@@ -729,7 +735,6 @@ class ChatReader:
             return False               #too few lines to tell: no vote either way
         if measured == self.pitch:
             self._votes = []
-            self.pitch_confirmed = True
             return False
         self._votes = (self._votes + [measured])[-self.PITCH_VOTES:]
         if len(self._votes) < self.PITCH_VOTES or len(set(self._votes)) != 1:
@@ -768,8 +773,11 @@ class ChatReader:
         events = []
         new = self.feed.feed(frame)
         self.lost = new is None
-        if (new is None or new or not self.pitch_confirmed) and self._check_pitch(frame):
-            new = []                   #read at the wrong pitch: those "new lines" were miscut
+        if new is None and self._looked:
+            self._check_pitch(frame)
+        elif new:
+            self._votes = []           #new lines found where they belong: the pitch works
+        self._looked = True
         for image in new or []:
             if not self.is_loot(image):
                 continue
