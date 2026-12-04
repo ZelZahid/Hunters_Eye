@@ -28,8 +28,8 @@ stops `wow.py` for you and shows, live:
   so does the panel's Pause/Resume button, which does exactly what F5 does.
 - **This session** — the session length, which counts **only while actually fishing** (it stands
   still while paused, auto-paused, with WoW not in front or with wow.py stopped), fish caught, the
-  catch rate per hour of that fishing, one fish every how many seconds, bites reeled in (and how
-  many got away or timed out), and the last catch.
+  catch rate per hour of that fishing, one fish every how many seconds, bites reeled in and what
+  became of them (caught, got away, or nothing), casts missed, the success rate, and the last catch.
 - **Earnings** — what the session's catch is worth to a vendor, and that per hour of fishing, in
   gold, silver and copper.
 - **Catches** — every fish caught, how many, its share, its vendor price, what they are worth and
@@ -169,7 +169,8 @@ Hotkeys, global like Hunter's Eye's (they work while WoW has focus):
       no bite for 30 s ------------------+--> press F (restart), then the same wait
 ```
 
-Every press is held for a random 0.2–0.6 s, most often about 0.3 s. If three casts in a row never
+Every cast press is held for a random 0.2–0.6 s, most often about 0.3 s; a reel-in is a quick tap,
+0.07–0.18 s, most often 0.1 s. If three casts in a row never
 bring up the fishing bar (not facing water, wrong key) it stops and says why rather than pressing
 forever.
 
@@ -185,7 +186,8 @@ At the top of `wow.py`, under `SETTINGS`. Edit, then restart.
 | `LISTEN_FOR_SPLASH` / `WATCH_LURE` | `True` / `True` | which signs of a bite to use; either one reels in |
 | `AUDIO_DEVICE` | `None` | `None` = the Windows default speakers; else part of a device's name from `--list-audio`, for when WoW plays its sound somewhere else (a headset) |
 | `LURE_CHECKS_PER_SECOND` | `20` | how often the lure is looked at (about 2 ms a look) |
-| `KEY_HOLD_SECONDS` / `KEY_HOLD_TYPICAL_SECONDS` | `(0.2, 0.6)` / `0.28` | how long each press is held |
+| `KEY_HOLD_SECONDS` / `KEY_HOLD_TYPICAL_SECONDS` | `(0.2, 0.6)` / `0.28` | how long each **cast** press is held |
+| `REEL_KEY_HOLD_SECONDS` / `REEL_KEY_HOLD_TYPICAL_SECONDS` | `(0.07, 0.18)` / `0.1` | how long each **reel-in** press is held: a quick tap, so a game that acts on the key coming up is not kept waiting |
 | `WINDOW_TITLE` | `World of Warcraft` | the window it looks at and must be in front |
 | `AUTO_PAUSE_MINUTES` | `30` | pause by itself after this long with no `F5` (the panel and `--auto-pause` override it per run) |
 | `READ_CHAT` | `True` | count catches from the chat box |
@@ -199,9 +201,23 @@ splash heard at 37.18 s), so 20 s would have restarted just before it. Zel tried
 
 ## The success rate, and missing on purpose
 
-**Success rate** = bites reeled in ÷ casts that ended (reeled in, or missed: the fish got away, the
-bar went with no bite, or nothing bit for 30 s). Four reeled in of five is 80%. The panel shows it
-under *This session*.
+**Success rate** = casts that **caught a fish** ÷ casts that ended. Pressing the key on a bite is
+not a catch - the game still decides - so every reel-in waits up to 6 s for its result and is filed
+as one of three:
+
+| result | how it is known |
+|---|---|
+| **caught** | a "You receive loot" line arrived in the chat (with chat reading off: no "got away" seen) |
+| **got away** | "Your fish got away!" appeared. On Zel's recordings it shows on the very frame the lure vanishes after the press. |
+| **nothing** | neither, within 6 s: an empty line (reeled in on a splash that was not this lure's bite), or a loot line the chat reader did not see |
+
+A cast that ended with no reel-in (the bar went with no bite, or nothing bit for 30 s) is a miss.
+Four caught of five casts is 80%. A reel-in still waiting for its result is in neither number yet.
+The panel shows the rate under *This session*, and *Bites reeled in* says what became of them:
+`16 (4 caught, 3 got away, 9 nothing; 5 missed)`.
+
+Until 2026-12-03 the rate counted **key presses** as successes. Zel's 2026-12-02 run reeled in 16
+bites and caught 4, and the panel called that 76%.
 
 Zel asked (2026-11-26) for it to stay between 90% and 99% rather than sit at 100%, missing a fish
 now and then on purpose, with the band a setting. `routes/fishing.SuccessRateKeeper` decides, one
@@ -222,9 +238,11 @@ so the two can differ a little after a Stop and Start. The band in use is shown 
 (`success_low_90`, `success_high_95`), and the card follows when `wow.py` reports it back. **This does not make automating WoW any less
 against Blizzard's terms** (see the top of this file).
 
-**Not measured:** how long WoW keeps a fish on the hook after the splash. If 4 s is still in time,
-a "let go" bite would be caught anyway: the log would show `reeled in late, on purpose` followed by
-a `caught:` line. Widen `fishing.LET_GO_DELAY` if that happens.
+**Not measured:** how long WoW keeps a fish on the hook after the splash (below: at least 0.7 s). If
+4 s is still in time, a "let go" bite is caught anyway - the log then says `the late reel-in: caught`,
+and it counts as caught, because the rate is what really happened. Widen `fishing.LET_GO_DELAY` if
+that keeps happening. (An earlier log seemed to show exactly that, a catch 5 s late; it was the chat
+reader counting two older loot lines again, 17:24:33 on 2026-11-25.)
 
 ## How it decides
 
@@ -238,8 +256,8 @@ scored only 0.5-0.7 on the others). The cog scored **0.96-1.00** in all four rec
 distance below it: **4 px left, 91 px down** at 1920 wide, measured the same in all four.
 
 **Watching it.** A bite throws up white spray around the lure, and the lure dips and jumps. What
-is counted is the **colourless, bright** pixels (saturation ≤ 44, brightness ≥ 95) in a 72x72 patch
-on the lure. Water, even choppy water, has 10-40 of them; a bite 100-220. A bite is a frame with at
+is counted is the **colourless, bright** pixels (saturation ≤ 44, and at least **1.6 times the
+patch's own median brightness**) in a 72x72 patch on the lure. Water, even choppy water, has 10-40 of them; a bite 100-220. A bite is a frame with at
 least **3x the patch's recent median plus 1.2% of the patch** (60 px at 1920 wide). The recent
 median is its own per lure, so calm and choppy water each set their own bar.
 
@@ -249,6 +267,29 @@ median is its own per lure, so calm and choppy water each set their own bar.
 | false alarms | **0** - including the mouse pointer crossing the lure (it reached 102 of the 114 needed) |
 | how early | 0.0-0.25 s **before** the splash sound starts, so 0.3-0.45 s before the ear hears it |
 | cost | searching for the cog: 4 ms, 4 times a second, at half size; watching: 2 ms a look on a 140x220 capture |
+
+**Why "bright" is relative to the water (2026-12-03).** It used to be a fixed brightness of 95,
+measured on the four recordings, all in daylight. Zel's 2026-12-02 run most likely fished in a darker
+scene (the log read `calm water 1` where the recordings read 5-15) and the eye saw only 3 of 16 bites: the rest
+waited for the splash **sound**, about half a second later. Darkened in software, the four
+recordings show why - spray is only about 1.6-2x as bright as the water around it (water median
+44-61, spray 95-110), so the fixed 95 sat right at the top of it:
+
+| brightness of the recordings | fixed ≥ 95 | ≥ 1.6 x the patch median |
+|---|---|---|
+| 130% | - | 9 of 9 |
+| 100% | 9 of 9 | 9 of 9 |
+| 70% | - | 9 of 9 |
+| 60% | **0 of 9**, and 1 false alarm | 9 of 9 (at 50%) |
+| 45% | 0 of 9, and 1 false alarm | 9 of 9 |
+| 35% / 30% | 0 of 9 (35%) | 9 of 9 (30%) |
+| 20% | - | 6 of 9 |
+
+("-" = not measured.)
+
+No false alarm at any brightness, at 15 and 30 looks a second. 1.4 fired on wave crests, 1.75 missed
+a third of the daylight bites; 1.55-1.65 all behave like 1.6. The setting is `value_ratio` in
+`assets/wow/bobber.json` (remove it to go back to the fixed 95). Card V-320.
 
 Two lessons from tuning it. Asking for two bite frames in a row instead of one lost 4 of 9 bites at
 12 looks a second (the spray lasts about a quarter of a second), so the ratio, not a second frame,
@@ -326,10 +367,41 @@ delivers while something plays. That is what `--check-audio`, `--list-audio`, `A
 10 s heartbeat in the log are for. Zel's timestamps (22, 58, 79 and 114 s) were also about 3 s
 before the splashes in the audio (24.5, 61.5, 82.3, 117.0 s).
 
+## How fast it reels in, and what that costs (measured 2026-12-03)
+
+Zel's 2026-12-02 run: 16 reeled in, 4 caught, "too slow to react". Measured on the four recordings,
+frame by frame (the spray seen by the eye, the lure vanishing when the key acts, the loot line):
+
+| recording | spray seen | key acted | after | result |
+|---|---|---|---|---|
+| 1 (23-28-43) | 16.22 s | 16.63 s | 0.41 s | got away |
+| 1 | 36.84 s | 37.21 s | 0.37 s | got away |
+| 1 | 51.30 s | 52.18 s | 0.88 s | got away |
+| 4 (00-24-51) | 27.14 s | 27.82 s | 0.68 s | **caught** (loot line 0.6 s later) |
+
+So a press 0.68 s after the spray still catches, and in the first recording fish got away at 0.37 s
+as well as at 0.88 s: those get-aways were not about speed. Two causes fit: a fishing skill close to
+the zone's level, where the game lets some fish get away whatever you do (better pole, lure, or
+skill reduces it), or the interact key not acting on the lure. Recordings 2 and 3 show what happens
+with no press at all: no "got away", the cast simply runs out at 30 s.
+
+How late wow.py presses, from the visible bite:
+- **seen**: one look (50 ms at 20 a second) plus the capture, so about 0.05-0.1 s;
+- **heard only**: the sound starts 0.3-0.45 s after the spray, and the matcher needs 0.13-0.25 s of
+  it, so about **0.45-0.7 s** - the same as the press that caught, but with no room to spare.
+
+On 2026-12-02, 13 of 16 bites were only heard, because the eye was blind in the darker water (above,
+*Why "bright" is relative*). That is the speed fix: in the dark it sees them again. Each reel-in now
+writes its own timing to the log - `key down for #3: bite seen 42 ms before` - and, when the eye did
+not see it, what the eye saw instead (its peak spray against what a bite needs, and its brightness
+cut-off). Every 10 s the log also says how many looks a second the eye really managed.
+
 ## What the reference video showed
 
 All three splashes in the video ended with **"Your fish got away!" 0.2–0.6 s after the splash
-sound began** (16.42 → 16.65 s, 37.05 → 37.25 s, 51.60 → 52.20 s). That is a very short window.
+sound began** (16.42 → 16.65 s, 37.05 → 37.25 s, 51.60 → 52.20 s). That looked like a very short
+window; measured again on 2026-12-03 (above), "got away" appears the moment the key acts, and a
+press 0.68 s after the spray caught a fish in another recording - so it was not the window.
 `wow.py` presses about 0.15–0.25 s after the sound starts, which is inside it, but not by much.
 Two things decide whether that is enough, and neither can be checked from a recording:
 - **Does WoW act on the key going down, or coming up?** Modern clients act on key-down by default

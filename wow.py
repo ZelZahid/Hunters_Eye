@@ -72,6 +72,7 @@ import re
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import cv2 as cv
@@ -88,8 +89,10 @@ FISH_KEY = "f"                      #the key that reels in AND casts (WoW's inte
 RECAST_DELAY_SECONDS = (1.0, 6.0)   #random wait after a reel-in / miss before casting again
 NO_SPLASH_TIMEOUT_SECONDS = 30.0    #bar up this long with no bite -> press anyway, restart. The bar
                                     #itself lasts about 30 s; see docs/wow_fishing.md.
-KEY_HOLD_SECONDS = (0.2, 0.6)       #each press is held a random time in this range...
+KEY_HOLD_SECONDS = (0.2, 0.6)       #each CAST press is held a random time in this range...
 KEY_HOLD_TYPICAL_SECONDS = 0.28     #...most often near this value (a triangular distribution)
+REEL_KEY_HOLD_SECONDS = (0.07, 0.18)  #a REEL-IN press is a quick tap, like a person's reflex: if
+REEL_KEY_HOLD_TYPICAL_SECONDS = 0.1   #WoW acts on the key coming UP, a long hold is a late reel-in
 
 LISTEN_FOR_SPLASH = True            #reel in when the splash is heard...
 WATCH_LURE = True                   #...or when the lure is seen bobbing (whichever comes first)
@@ -142,10 +145,12 @@ def yellow_mask(bgr):
     return cv.inRange(cv.cvtColor(bgr, cv.COLOR_BGR2HSV), YELLOW_LOW, YELLOW_HIGH)
 
 
-def hold_time(rng=random):
-    """A key-hold duration: anywhere in KEY_HOLD_SECONDS, most often near the typical value."""
-    low, high = KEY_HOLD_SECONDS
-    return rng.triangular(low, high, min(max(KEY_HOLD_TYPICAL_SECONDS, low), high))
+def hold_time(rng=random, reel=False):
+    """A key-hold duration: anywhere in KEY_HOLD_SECONDS (REEL_KEY_HOLD_SECONDS for a reel-in), most
+    often near the typical value."""
+    low, high = REEL_KEY_HOLD_SECONDS if reel else KEY_HOLD_SECONDS
+    typical = REEL_KEY_HOLD_TYPICAL_SECONDS if reel else KEY_HOLD_TYPICAL_SECONDS
+    return rng.triangular(low, high, min(max(typical, low), high))
 
 
 _log_file = None
@@ -378,7 +383,8 @@ class BobberEye:
         self.moved_px = float(watch["moved_px"])
         self.spot = spot_watch.SpotWatcher(watch["pixel_low"], watch["pixel_high"],
                                            ratio=watch["ratio"], margin=watch["margin"],
-                                           consecutive=watch["consecutive"])
+                                           consecutive=watch["consecutive"],
+                                           value_ratio=watch.get("value_ratio"))
         self.source_width = marker.references[0].source_width
         self.search_region = marker.references[0].search_region
         self.centre = None      #the cog's centre in WINDOW pixels, once found
@@ -501,13 +507,40 @@ class LureWatcher:
         self.screen = screen
         self._lock = threading.Lock()
         self._bites = 0
+        self._bite_at = None      #when the frame showing the latest bite was grabbed (monotonic)
+        self._recent = deque(maxlen=60)   #(time, spray count, needed) of the last few seconds' looks
+        self._gaps = deque(maxlen=400)    #seconds between consecutive looks at a known lure
+        self._last_look = None
         self._stop = threading.Event()
 
     def take_bites(self):
-        """How many bites were seen since the last call."""
+        """(how many bites were seen since the last call, when the latest one's frame was grabbed)."""
         with self._lock:
             count, self._bites = self._bites, 0
-        return count
+            return count, self._bite_at
+
+    def spray_report(self, now, seconds=1.0):
+        """What the lure watcher saw in the last `seconds`, for the log when a bite was HEARD: was it
+        watching the lure at all, and how close to a bite the water came. A sound the eye should
+        have seen first says either "too dark / too fast for the eye" or "not this lure's splash"."""
+        with self._lock:
+            recent = [(c, n) for t, c, n in self._recent if now - t <= seconds]
+        if self.eye.centre is None:
+            return "the lure watcher had no lure"
+        judged = [(c, n) for c, n in recent if n is not None]
+        if not judged:
+            return "the lure watcher was not judging yet (lure just landed, or cut off)"
+        peak, needed = max(judged, key=lambda cn: cn[0] / cn[1] if cn[1] else 0.0)
+        return (f"the lure watcher saw at most {peak} spray pixels in the last {seconds:.0f}s "
+                f"(a bite needs {needed:.0f}; {len(recent)} looks; water brightness cut-off "
+                f"{self.eye.spot.value_low})")
+
+    def take_look_rate(self):
+        """Looks a second at a known lure since the last call (from the typical gap between two
+        looks, so the time between casts does not count), or None if it was not watching."""
+        with self._lock:
+            gaps, self._gaps = list(self._gaps), deque(maxlen=400)
+        return 1.0 / float(np.median(gaps)) if gaps and np.median(gaps) > 0 else None
 
     def stop(self):
         self._stop.set()
@@ -544,6 +577,14 @@ class LureWatcher:
                     searching = self.eye.centre is None
                     seen, bite = self.eye.look(np.ascontiguousarray(frame[:, :, :3]), (x, y), cw,
                                                time.monotonic())
+                    if not searching and seen:
+                        last = self.eye.spot.last
+                        with self._lock:
+                            if self._last_look is not None and started - self._last_look < 1.0:
+                                self._gaps.append(started - self._last_look)
+                            self._last_look = started
+                            if last is not None:
+                                self._recent.append((started, last[0], last[2]))
                     if seen is not None and seen != seen_before and not (searching and not seen):
                         log("lure found - watching it" if seen else "lure lost", console=False)
                         seen_before = seen
@@ -553,6 +594,7 @@ class LureWatcher:
                             f"needed {needed:.0f})")
                         with self._lock:
                             self._bites += 1
+                            self._bite_at = started
                 #Searching is 4 looks a second (the expensive part, over the whole water);
                 #watching a known lure is the full rate.
                 wait = 0.25 if self.eye.centre is None else period
@@ -906,13 +948,14 @@ class SplashListener:
         self.matcher = sound_match.SoundMatcher(reference, source.sample_rate)
         self._lock = threading.Lock()
         self._splashes = 0
+        self._heard_at = None     #when the matcher reported the latest splash (monotonic)
         self._stop = threading.Event()
 
     def take_splashes(self):
-        """How many splashes were heard since the last call."""
+        """(how many splashes were heard since the last call, when the latest one was heard)."""
         with self._lock:
             count, self._splashes = self._splashes, 0
-        return count
+            return count, self._heard_at
 
     def stop(self):
         self._stop.set()
@@ -935,6 +978,7 @@ class SplashListener:
                 for hit in self.matcher.feed(chunk):
                     with self._lock:
                         self._splashes += 1
+                        self._heard_at = now
                     log(f"splash heard (rise {hit.rise_db:.0f} dB, {hit.over_recent_db:+.0f} dB "
                         f"over recent, shape {hit.shape:.2f})")
                 #Drained here, on the thread that feeds the matcher, so nothing else touches it.
@@ -1229,8 +1273,12 @@ def run(dry_run, control=False, auto_pause_minutes=None, success_band=None):
     keeper = fishing.SuccessRateKeeper(low / 100, high / 100)
     log(f"success rate kept in: {keeper.band_text()}"
         + ("" if keeper.off else " (a bite is let go now and then, once it reaches the top)"))
+    #A reel-in waits for its loot line a little longer than the chat itself waits before it infers
+    #one from a box of repeats, so an inferred catch still lands on the reel-in it belongs to.
+    loot_wait = float(chat_config.get("loot_wait_seconds", 5.0)) if chat_config is not None else 5.0
     loop = fishing.FishingLoop(recast_delay=RECAST_DELAY_SECONDS,
-                               no_splash_timeout=NO_SPLASH_TIMEOUT_SECONDS, log=log, keeper=keeper)
+                               no_splash_timeout=NO_SPLASH_TIMEOUT_SECONDS, log=log, keeper=keeper,
+                               outcome_seconds=loot_wait + 1.0, confirm_catches=chat is not None)
     threading.Thread(target=screen.run, daemon=True, name="screen").start()
     if ears is not None:
         threading.Thread(target=ears.run, daemon=True, name="audio").start()
@@ -1306,22 +1354,40 @@ def run(dry_run, control=False, auto_pause_minutes=None, success_band=None):
         f"Auto-pause after {auto_pause.minutes:.0f} min without {PAUSE_KEY.upper()}.")
     play_cue(rising=True)
 
-    def press():
-        hold = hold_time()
+    def press(reel=False):
+        hold = hold_time(reel=reel)
         if dry_run:
             log(f"(dry run) would press {FISH_KEY.upper()} for {hold:.2f}s")
             return
         actions.press_key(FISH_KEY, hold=hold)
 
+    noticed = {"heard": None, "seen": None}   #when the bite being acted on was noticed
+
     def take_bites():
-        heard = ears.take_splashes() > 0 if ears is not None else False
-        seen = lure.take_bites() > 0 if lure is not None else False
-        return heard, seen
+        heard_count, heard_at = ears.take_splashes() if ears is not None else (0, None)
+        seen_count, seen_at = lure.take_bites() if lure is not None else (0, None)
+        noticed["heard"] = heard_at if heard_count else None
+        noticed["seen"] = seen_at if seen_count else None
+        return heard_count > 0, seen_count > 0
+
+    def report_reel_timing(key_down):
+        #How late the key went down, measured from the moment each signal was noticed (the frame
+        #grab for the eye, the matcher's verdict for the ears). The ears are later than that by
+        #their own nature: a splash is heard 0.13-0.25 s after its sound starts, and the sound
+        #comes 0.3-0.45 s after the spray can be SEEN (docs/wow_fishing.md) - so a bite that was
+        #only heard was reeled in about half a second after a bite that was seen would have been.
+        parts = [f"{name} {1000 * (key_down - at):.0f} ms before"
+                 for name, at in (("seen", noticed["seen"]), ("heard", noticed["heard"])) if at is not None]
+        line = f"key down for #{loop.catches}: bite {', '.join(parts) or 'noticed at an unknown time'}"
+        if noticed["seen"] is None and lure is not None:
+            line += f"; not seen - {lure.spray_report(key_down)}"
+        log(line, console=False)
 
     started_at = time.monotonic()
     fishing_seconds = 0.0       #time actually fishing: not paused, WoW in front, not stopped
     last_tick = started_at
     next_status = 0.0
+    next_lure_report = started_at + 10.0
     #Wait (briefly) for a first screen reading so the loop starts from what is really there.
     deadline = time.monotonic() + 2.0
     while screen.latest()[0] is None and time.monotonic() < deadline:
@@ -1359,19 +1425,33 @@ def run(dry_run, control=False, auto_pause_minutes=None, success_band=None):
             heard, seen = take_bites()
             if (heard or seen) and reason is not None:
                 log(f"{fishing.signal_name(heard, seen)} but not acted on: {reason}")
-            reeled, missed = loop.catches, loop.misses
+            reeled, missed, escaped = loop.catches, loop.misses, loop.escaped
             if loop.decide(now, bar, splash=heard, got_away=got_away, allowed=reason is None,
                            bobbed=seen) == fishing.PRESS:
-                press()
+                reel = loop.catches > reeled
+                press(reel=reel)
+                if reel:
+                    report_reel_timing(now)
             if chat is not None:
                 if loop.catches > reeled:
                     chat.expect_loot()         #a reeled-in bite: a loot line should follow
-                elif loop.misses > missed:
+                elif loop.misses > missed or loop.escaped > escaped:
                     chat.cancel_loot()
                 for raw, count, closed, how in chat.take_catches():
                     since_pause = (now - pause_state["at"]) if paused.is_set() and pause_state["at"] else 0.0
-                    books.caught(raw, count, closed, how,
-                                 counted=not paused.is_set() or since_pause <= PAUSE_GRACE_SECONDS)
+                    counted = not paused.is_set() or since_pause <= PAUSE_GRACE_SECONDS
+                    books.caught(raw, count, closed, how, counted=counted)
+                    if counted and not loop.caught(now) and not (
+                            loop.last_caught_at is not None and now - loop.last_caught_at <= loop.outcome_seconds):
+                        log("a loot line with no reel-in waiting for it - counted as a fish, not "
+                            "toward the success rate", console=False)
+            if lure is not None and now >= next_lure_report:
+                #The eye needs its looks: a bite's spray is above the bar for only about 0.2 s.
+                looks = lure.take_look_rate()
+                if looks is not None:
+                    log(f"lure: {looks:.1f} looks a second while watching (set: {LURE_CHECKS_PER_SECOND})",
+                        console=False)
+                next_lure_report = now + 10.0
             if control and now >= next_status:
                 next_status = now + STATUS_EVERY_SECONDS
                 emit("status", {
@@ -1381,6 +1461,8 @@ def run(dry_run, control=False, auto_pause_minutes=None, success_band=None):
                     "auto_pause_minutes": auto_pause.minutes,
                     "fishing_seconds": round(fishing_seconds, 1),
                     "reeled": loop.catches, "missed": loop.misses, "by": loop.caught_by,
+                    "landed": loop.landed, "escaped": loop.escaped, "empty": loop.empty,
+                    "pending": 1 if loop.pending is not None else 0,
                     "let_go": loop.let_go, "success_band": [round(keeper.low * 100), round(keeper.high * 100)],
                     "caught": books.tally.total,
                     "chat": "reading" if chat is not None else "off", "chat_pitch": chat_pitch(),
@@ -1405,10 +1487,14 @@ def run(dry_run, control=False, auto_pause_minutes=None, success_band=None):
         if control:
             emit("stopped", {"reason": loop.reason})
     by = loop.caught_by
+    caught, failed = loop.success_counts()
     log(f"done after {minutes:.1f} min: {loop.catches} reeled in (heard {by['sound']}, seen "
-        f"{by['sight']}, both {by['both']}), {loop.misses} missed"
+        f"{by['sight']}, both {by['both']}): {loop.landed} caught, {loop.escaped} got away, "
+        f"{loop.empty} brought nothing"
+        f"{', 1 still waiting' if loop.pending is not None else ''}; {loop.misses} missed"
         f"{f' ({loop.let_go} let go on purpose)' if loop.let_go else ''}"
-        f"{f', {source.dropped} audio chunks dropped' if source is not None and source.dropped else ''}")
+        f"{f', {source.dropped} audio chunks dropped' if source is not None and source.dropped else ''}"
+        f"{f'. Success rate {caught / (caught + failed):.0%} ({caught} of {caught + failed})' if caught + failed else ''}")
     if chat is not None:
         log(books.summary(fishing_seconds))
     close_log_file()

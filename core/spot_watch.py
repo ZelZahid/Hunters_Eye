@@ -21,6 +21,16 @@ A fixed count tuned on one is wrong on the other. The baseline is the MEDIAN of 
 so one odd frame neither shifts it much nor (at a high enough ratio) fires on its own,
 and frames that are part of a burst are kept out of it, so a slow burst does not raise its own bar.
 
+BRIGHTNESS RELATIVE TO THE PATCH (value_ratio). A fixed "bright" cut-off (V >= 95) is right for one
+light level only: the same scene at 60% brightness - night, a dark zone, a darker monitor setting -
+puts every spray pixel under it, and the watcher goes blind. Measured on the four WoW recordings
+darkened in software: a fixed 95 saw 9 of 9 bites at full brightness and 0 of 9 at 60%. With
+value_ratio set, "bright" means "at least value_ratio times the patch's own median brightness" on
+that frame, which scales with the light: 1.6 saw 9 of 9 at 100%, 50% and 30% brightness, with no
+false alarm (1.4 fired on wave crests, 1.75 missed a third of the bites in daylight). The median is
+of the whole patch, which a burst covers only a few percent of, so a burst does not move its own
+bar. Below about 20% brightness the picture has too few levels left and bites start to be lost.
+
 THREE ANSWERS, as everywhere in this project (CLAUDE.md, "None is a third answer"): None while
 there is no patch or not yet enough history to judge - never False - so the caller cannot mistake
 "has not looked long enough" for "looked, and nothing happened".
@@ -46,12 +56,18 @@ class SpotWatcher:
         needed at ratio 3; at ratio 2 it fired). Raise it for a source that flickers.
     baseline_frames: how many recent ordinary frames the median baseline is taken over.
     min_history: frames needed before anything is judged; until then the answer is None.
+    value_ratio: None = pixel_low's brightness (V) is used as it is. A number = the lower brightness
+        bound is instead value_ratio x the patch's median brightness, worked out per frame, never
+        below value_floor - so the same scene darker or brighter counts the same pixels.
     """
 
     def __init__(self, pixel_low, pixel_high, ratio=3.0, margin=0.0116, consecutive=1,
-                 baseline_frames=40, min_history=10):
+                 baseline_frames=40, min_history=10, value_ratio=None, value_floor=20):
         self.pixel_low = np.array(pixel_low, dtype=np.uint8)
         self.pixel_high = np.array(pixel_high, dtype=np.uint8)
+        self.value_ratio = None if value_ratio is None else float(value_ratio)
+        self.value_floor = int(value_floor)
+        self.value_low = None     #the brightness bound the latest count used (for logs and tests)
         self.ratio = float(ratio)
         self.margin = float(margin)
         self.consecutive = max(1, int(consecutive))
@@ -71,7 +87,13 @@ class SpotWatcher:
     def count(self, patch_bgr):
         """How many pixels of the patch are in the range - the one number everything is built on."""
         hsv = cv.cvtColor(patch_bgr, cv.COLOR_BGR2HSV)
-        return int(cv.countNonZero(cv.inRange(hsv, self.pixel_low, self.pixel_high)))
+        low = self.pixel_low
+        if self.value_ratio is not None:
+            level = float(np.median(hsv[:, :, 2]))
+            low = low.copy()
+            low[2] = int(min(int(self.pixel_high[2]), max(self.value_floor, round(self.value_ratio * level))))
+        self.value_low = int(low[2])
+        return int(cv.countNonZero(cv.inRange(hsv, low, self.pixel_high)))
 
     def feed(self, patch_bgr):
         """True on the frame a burst is confirmed, False when watched and calm, None = cannot tell.

@@ -124,6 +124,7 @@ Code under test: wow.py, assets/wow/*.json (through core/presence.py)
 | V-317 | The lure is found by the cog over it - on different water, light and camera - and not where there is none | test_wow_fishing.py | **new** |
 | V-318 | A real bite is seen at the moment it happens, once, and a pointer crossing the lure is not a bite | test_wow_fishing.py | **new** |
 | V-319 | Loot lines are read off real chat: the screenshot's three, and the recording's two as they arrive | test_wow_catches.py | **new** |
+| V-320 | In dark water (night) the same bites are seen at the same moment, and the pointer is still not a bite | test_wow_fishing.py | **new** |
 
 ### V-4xx  Text and OCR
 
@@ -352,6 +353,8 @@ Code under test: routes/fishing.py, routes/fish_tally.py, wow.py
 | L-716 | Auto-pause: after N minutes with no F5, never while paused, and every F5 starts it over | test_wow_catches.py | **new** |
 | L-717 | The one case pixels cannot settle: a reeled-in bite and a box of repeats counts one more; a fish that got away does not | test_wow_catches.py | **new** |
 | L-718 | The success rate is kept in its band: bites are let go only near the top, never two in a row, reeled in late | test_wow_fishing.py | **new** |
+| L-719 | A reel-in is not a catch: each is filed as caught, got away or nothing, and the success rate counts catches | test_wow_fishing.py | **new** |
+| L-720 | A reel-in is a quick tap; a cast keeps the slower press | test_wow_fishing.py | **new** |
 
 ## A — Actions
 
@@ -501,3 +504,4 @@ Code under test: wow_gui.py, wow.py --control
 | T-409 | Pause sends the same toggle as F5; the header follows wow.py's answer | test_wow_panel.py | **new** |
 | T-410 | Every word the panel sends is one wow.py --control answers to | test_wow_panel.py | **new** |
 | T-411 | The success rate is shown, the band typed in Setup reaches wow.py at once, and the measured chat pitch is shown | test_wow_panel.py | **new** |
+| T-412 | The success rate counts fish caught, not key presses, and the card says what became of each reel-in | test_wow_panel.py | **new** |

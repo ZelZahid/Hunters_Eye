@@ -282,6 +282,25 @@ check("a half-typed number sends nothing and logs nothing",
       "success_low_9\n" not in panel.log.get("1.0", "end"))
 panel.stop_bot()
 tick_until(lambda: not panel.bot.running())
+
+print("\nT-412  The success rate counts fish caught, not key presses, and the card says what became of each reel-in")
+#Zel's 2026-12-02 run as wow.py now reports it: 16 reeled in, 5 missed, 4 of the reel-ins caught.
+for name in ("fishing", "reeled", "missed", "landed", "escaped", "empty"):
+    setattr(panel, name, wow_gui.RunCounter())          #a fresh session, so only these lines count
+panel.handle_line('@status ' + json.dumps({"state": "fishing", "paused": False, "fishing_seconds": 404,
+                                           "reeled": 16, "missed": 5, "landed": 4, "escaped": 3,
+                                           "empty": 9, "pending": 0, "success_band": [90, 99]}))
+panel._paint_session()
+check(f"success rate 4 of 21, not 16 of 21 ({text(panel.session_values['success'])!r})",
+      text(panel.session_values["success"]).startswith("19%   (4 of 21)"))
+check(f"bites reeled in says how each ended ({text(panel.session_values['reeled'])!r})",
+      text(panel.session_values["reeled"]) == "16   (4 caught, 3 got away, 9 nothing; 5 missed)")
+panel.handle_line('@status ' + json.dumps({"state": "fishing", "paused": False, "fishing_seconds": 404,
+                                           "reeled": 3, "missed": 1, "success_band": [90, 99]}))
+panel._paint_session()
+check(f"an older wow.py that only counts presses is still shown as before ({text(panel.session_values['success'])!r})",
+      text(panel.session_values["success"]).startswith("75%   (3 of 4)"))
+
 root.destroy()
 
 print(f"\n{'ALL CHECKS PASSED' if failures == 0 else str(failures) + ' CHECK(S) FAILED'}")

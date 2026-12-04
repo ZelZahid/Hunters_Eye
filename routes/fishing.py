@@ -39,6 +39,18 @@ reels in everything again. A bite let go is reeled in LATE, a random LET_GO_DELA
 Zel's idea, what a slow person does - so the fish is gone by then; if the game ends the round first
 ("Your fish got away!", or the bar goes), nothing is pressed. Either way it is a miss.
 
+WHAT HAPPENED AFTER THE KEY WENT DOWN (2026-12-03). Pressing the key on a bite is not a catch: the game
+still decides. Zel's 2026-12-02 run reeled in 16 bites and caught 4, and the old success rate called
+that 76%, because it counted the PRESS. Now every reel-in waits up to `outcome_seconds` for its
+result and is filed as one of three:
+    caught      a loot line arrived (wow.py calls caught(); with no chat reading, no news = caught)
+    got away    "Your fish got away!" appeared - on Zel's recordings it shows on the very frame the
+                lure vanishes after the press
+    nothing     neither, in time: an empty line (reeled in on a sound that was not this lure's
+                bite), or a loot line the chat reader did not see
+The success rate is caught / casts that ended, and a reel-in still waiting for its result is left
+out of it (not a success yet, not a failure yet).
+
 "Your fish got away!" only counts when it APPEARS while fishing (not seen on the previous check,
 seen on this one). The message stays up for a few seconds, and with a 1 s recast it is often
 still on screen when the next cast's bar comes up - reacting to it then would press the key in
@@ -55,14 +67,17 @@ STOPPED = "stopped"                    #gave up - see .reason
 
 PRESS = "press"
 LET_GO_DELAY = (4.0, 7.0)              #a bite let go is reeled in this late (random, seconds)
+OUTCOME_SECONDS = 6.0                  #how long a reel-in waits for its loot line or "got away"
+CAUGHT, GOT_AWAY, NOTHING = "caught", "got away", "nothing"
 
 
 class SuccessRateKeeper:
-    """Keeps the success rate - reeled / (reeled + missed) - inside [low, high] by letting a bite
+    """Keeps the success rate - caught / (caught + failed) - inside [low, high] by letting a bite
     go now and then. Pure: counts in, answer out; `rng` is a random.Random so tests can seed it.
 
-    let_go(reeled, missed) is asked once per bite, before reeling in. It answers True only while
-    LOWERING: that starts when the rate reaches `high` and ends when it is down to `low`, so the rate
+    let_go(caught, failed) is asked once per bite, before reeling in - the loop passes the casts
+    whose result is known (FishingLoop.success_counts()), so the rate is real catches, not key
+    presses. It answers True only while LOWERING: that starts when the rate reaches `high` and ends when it is down to `low`, so the rate
     swings slowly through the band instead of sitting at one number. While lowering, a bite is let
     go with `chance`, and never two in a row. Below `min_attempts` it never lets one go (one catch
     of one is 100%, and means nothing). high >= 1.0 (a band ending at 100%) turns it off.
@@ -120,7 +135,8 @@ class FishingLoop:
 
     def __init__(self, recast_delay=(1.0, 6.0), no_splash_timeout=30.0, cast_confirm_seconds=4.0,
                  bar_lost_seconds=0.6, max_failed_casts=3, splash_settle_seconds=1.5, rng=None,
-                 log=print, keeper=None, let_go_delay=LET_GO_DELAY):
+                 log=print, keeper=None, let_go_delay=LET_GO_DELAY, outcome_seconds=OUTCOME_SECONDS,
+                 confirm_catches=False):
         low, high = recast_delay
         if not 0 <= low <= high:
             raise ValueError(f"recast_delay must be (low, high) with 0 <= low <= high, got {recast_delay}")
@@ -134,6 +150,10 @@ class FishingLoop:
         self.log = log
         self.keeper = keeper       #a SuccessRateKeeper, or None: reel in every bite
         self.let_go_delay = (float(let_go_delay[0]), float(let_go_delay[1]))
+        self.outcome_seconds = float(outcome_seconds)
+        #True = a catch is only a catch once caught() is called (the chat is read). False = nothing
+        #can tell us, so a reel-in that did not visibly get away is taken as caught.
+        self.confirm_catches = bool(confirm_catches)
 
         self.state = CASTING
         self.reason = ""
@@ -148,6 +168,13 @@ class FishingLoop:
         self.let_go = 0            #...of which bites let go on purpose (SuccessRateKeeper)
         self.late_press_at = None  #FISHING, a bite let go: when to reel in, late
         self._saw_got_away = None
+        #What became of each reel-in (see the top of this file). landed + escaped + empty, plus the
+        #one still waiting, adds up to every press that reeled in (on time, or late on purpose).
+        self.landed = 0            #...caught: a loot line came
+        self.escaped = 0           #..."Your fish got away!" came
+        self.empty = 0             #...neither came in time
+        self.pending = None        #the reel-in waiting for its result: {"number", "at", "late"}
+        self.last_caught_at = None #when the latest reel-in was filed as caught
 
     # ---- the one entry point -------------------------------------------------------------------
 
@@ -165,6 +192,13 @@ class FishingLoop:
         appeared = got_away is True and self._saw_got_away is False
         if got_away is not None:
             self._saw_got_away = got_away
+        if self.pending is not None:
+            if appeared:
+                #The reel-in's own answer, so it is not ALSO a miss of whatever comes next.
+                self._file(now, GOT_AWAY)
+                appeared = False
+            elif now - self.pending["at"] >= self.outcome_seconds:
+                self._file(now, NOTHING if self.confirm_catches else CAUGHT)
 
         if self.state == STOPPED or not allowed:
             return None
@@ -239,6 +273,7 @@ class FishingLoop:
             if now >= self.late_press_at:
                 self.misses += 1
                 self._schedule_cast(now, "reeled in late, on purpose")
+                self._await_outcome(now, late=True)
                 return PRESS
             return None
         signal = signal_name(splash, bobbed)
@@ -249,11 +284,11 @@ class FishingLoop:
         if signal and bar is False:
             self.log(f"{signal} but not acted on: the fishing bar is not on screen")
         if signal and bar is not False and self.keeper is not None \
-                and self.keeper.let_go(self.catches, self.misses):
+                and self.keeper.let_go(*self.success_counts()):
             self.let_go += 1
             delay = self.rng.uniform(*self.let_go_delay)
             self.late_press_at = now + delay
-            rate = self.keeper.rate(self.catches, self.misses)
+            rate = self.keeper.rate(*self.success_counts())
             self.log(f"{signal} - letting this one go on purpose: reeling in {delay:.1f}s late "
                      f"(success rate {'-' if rate is None else f'{rate:.0%}'}, "
                      f"kept in {self.keeper.band_text()})")
@@ -265,6 +300,7 @@ class FishingLoop:
             self.catches += 1
             self.caught_by["both" if splash and bobbed else "sound" if splash else "sight"] += 1
             self._schedule_cast(now, f"{signal} - reeling in (#{self.catches})")
+            self._await_outcome(now)
             return PRESS
         if got_away_appeared:
             self.misses += 1
@@ -286,6 +322,49 @@ class FishingLoop:
             self._schedule_cast(now, f"no splash in {self.no_splash_timeout:.0f}s - restarting")
             return PRESS
         return None
+
+    # ---- what became of a reel-in --------------------------------------------------------------
+
+    def caught(self, now):
+        """A loot line was read (wow.py, from the chat). Files the waiting reel-in as caught and
+        returns True; False when no reel-in is waiting - a second item from the same catch (a fish
+        and a junk item come as two lines), or loot from something else - which changes nothing."""
+        if self.pending is None:
+            return False
+        self._file(now, CAUGHT)
+        return True
+
+    def success_counts(self):
+        """(successes, failures) over the casts that ended and whose result is known: successes =
+        reel-ins that caught, failures = everything else that ended. A reel-in still waiting for its
+        result is in neither."""
+        attempts = self.catches + self.misses - (1 if self.pending is not None else 0)
+        return self.landed, max(0, attempts - self.landed)
+
+    def _await_outcome(self, now, late=False):
+        if self.pending is not None:
+            #A new reel-in before the last one's result: that one's time is up.
+            self._file(now, NOTHING if self.confirm_catches else CAUGHT)
+        self.pending = {"number": self.catches if not late else None, "at": now, "late": late}
+
+    def _file(self, now, outcome):
+        pending, self.pending = self.pending, None
+        after = now - pending["at"]
+        what = "the late reel-in" if pending["late"] else f"#{pending['number']}"
+        if outcome == CAUGHT:
+            self.landed += 1
+            self.last_caught_at = now
+            how = (f"loot line {after:.1f}s after the press" if self.confirm_catches
+                   else "no 'got away' seen, and no chat reading to say more")
+            self.log(f"{what}: caught ({how})")
+        elif outcome == GOT_AWAY:
+            self.escaped += 1
+            self.log(f"{what}: the fish got away ('Your fish got away!' {after:.1f}s after the press)")
+        else:
+            self.empty += 1
+            self.log(f"{what}: no loot line and no 'got away' within {self.outcome_seconds:.0f}s - "
+                     f"reeled in on nothing (a splash that was not this lure's bite?), or a catch the "
+                     f"chat reader did not see")
 
     # ---- transitions ---------------------------------------------------------------------------
 

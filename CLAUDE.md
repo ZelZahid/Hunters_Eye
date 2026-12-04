@@ -309,10 +309,13 @@ warning in the docs and the script header.
   lure itself never - a lure template from one recording failed on the others. A bite = colourless
   bright pixels under it jumping to 3x their own recent median (`spot_watch.py`), **one frame is
   enough** (two in a row lost bites at 12 fps). Its first second is the lure landing - never judged.
+  **"Bright" is relative: 1.6x the patch's own median** (`value_ratio`), never a fixed level - a fixed
+  95 saw 0 of 9 bites with the recordings at 60% brightness, so at night every bite waited ~0.5 s
+  for the sound. A reel-in press is a quick tap (0.07-0.18 s); a cast keeps 0.2-0.6 s.
 - Loopback is Windows-only and delivers nothing while nothing plays — `read()` → `None`.
 - Bar = the word "Fishing" only (the fill drains; nameplates share the frame art). "Got away" =
   a **yellow mask** matched against a mask template, so the water behind is irrelevant, and it
-  counts only on its **rising edge** while fishing.
+  counts only on its **rising edge**: while fishing (a miss), or after a reel-in (its result).
 - `routes/fishing.py` decides, with time and inputs passed in; `wow.py` only wires eyes, ears, hands.
   A bite in the first 1.5 s of FISHING is the lure landing, not a bite: ignored and logged.
 - When a live fish is missed, the run's log in `recordings/wow/` says why (heartbeat, near misses
@@ -320,8 +323,11 @@ warning in the docs and the script header.
 - **The chat's line pitch is measured, not trusted** (16 px with a smaller font, not chat.json's 18 -
   cut wrong, the box never lines up and catches are missed, EH#52). Loot green is **fully saturated**
   (S >= 200): guild chat is green too, but S 191.
-- **Success rate** = reeled / casts that ended; `SuccessRateKeeper` keeps it in a band (default 90-99%)
-  by letting a bite go (never two in a row), reeled in 4-7 s late. Pure, rng passed in.
+- **Success rate** = casts that **caught** / casts that ended - never key presses (16 pressed, 4
+  caught read as 76%). Each reel-in waits up to 6 s and is filed caught (loot line; no chat = no
+  "got away"), got away ("Your fish got away!" appears on the frame the key acts), or nothing.
+  `SuccessRateKeeper` keeps it in a band (default 90-99%) by letting a bite go (never two in a row),
+  reeled in 4-7 s late. Pure, rng passed in. A press 0.68 s after the spray still caught.
 - **Catches are counted from the chat's green "You receive loot" lines, with no fish list built in.**
   `core/text_feed.py` finds the NEW lines by how the old ones slid up (ink correlation, faint ink
   zeroed; same line 0.90-1.00, different <= 0.58); only new green lines are OCR'd (once per catch).

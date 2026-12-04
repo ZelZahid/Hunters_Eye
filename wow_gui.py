@@ -91,12 +91,14 @@ def twelve_hour(when):
     return f"{hours % 12 or 12}:{minutes:02d}:{seconds:02d} {'AM' if hours < 12 else 'PM'}"
 
 
-def success_text(reeled, missed, status=None):
-    """'92%  (23 of 25)  - kept in 90-99%' for the session card; '-' before anything was tried."""
-    attempts = reeled + missed
+def success_text(caught, failed, status=None):
+    """'92%  (23 of 25)  - kept in 90-99%' for the session card; '-' before anything was tried.
+    caught = casts that brought a fish, failed = every other cast that ended (wow.py from 2026-12-03 on: a
+    reel-in is only a success once its loot line came - pressing the key is not a catch)."""
+    attempts = caught + failed
     if not attempts:
         return "-"
-    text = f"{100 * reeled / attempts:.0f}%   ({reeled} of {attempts})"
+    text = f"{100 * caught / attempts:.0f}%   ({caught} of {attempts})"
     band = (status or {}).get("success_band")
     if band and band[1] < 100:
         text += f"   kept in {band[0]}-{band[1]}%"
@@ -260,6 +262,10 @@ class FishingPanel:
         self.fishing = RunCounter()
         self.reeled = RunCounter()
         self.missed = RunCounter()
+        #What became of the reel-ins (wow.py from 2026-12-03 on): a loot line, "got away", or neither.
+        self.landed = RunCounter()
+        self.escaped = RunCounter()
+        self.empty = RunCounter()
         self.last_catch = None           #(time.time(), name)
         self.status = None
         self.status_at = 0.0
@@ -492,12 +498,15 @@ class FishingPanel:
         ttk.Button(buttons, text="Merge", command=apply).pack(side="right")
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=4)
 
+    def counters(self):
+        return (self.fishing, self.reeled, self.missed, self.landed, self.escaped, self.empty)
+
     def reset_session(self, confirm=True):
         if confirm and self.tally.total and not messagebox.askyesno(
                 "New session", "Start counting from zero? (Every catch stays in the All time tab.)"):
             return
         self.tally = fish_tally.Tally()
-        for counter in (self.fishing, self.reeled, self.missed):
+        for counter in self.counters():
             counter.reset()
         self.last_catch = None
         self.recent.delete(0, "end")
@@ -591,7 +600,8 @@ class FishingPanel:
         self.band_low.trace_add("write", self._band_changed)
         self.band_high.trace_add("write", self._band_changed)
         ttk.Label(tab, style="Caption.TLabel", wraplength=900, justify="left", text=(
-            "Success rate = bites reeled in / casts that ended. Once it reaches the top of the band, "
+            "Success rate = casts that caught a fish (a loot line came) / casts that ended. "
+            "A reel-in whose fish got away, or that brought nothing, is not a success. Once it reaches the top of the band, "
             "some bites are let go (reeled in 4-7 s late, so the fish gets away) until it is back at "
             "the bottom. 100 and 100 reels in every bite. A change takes effect at once, also while "
             "fishing (This session shows the band in use); the default is SUCCESS_RATE_PERCENT at "
@@ -735,7 +745,7 @@ class FishingPanel:
         self.bot.command = self._command(self.dry_run.get(), self.minutes.get(), self.success_band())
         self.stopped_reason = ""
         self.status = None
-        for counter in (self.fishing, self.reeled, self.missed):
+        for counter in self.counters():
             counter.new_run()
         self._append(f"panel: starting wow.py{' (dry run)' if self.dry_run.get() else ''}...", "panel")
         try:
@@ -799,6 +809,9 @@ class FishingPanel:
             self.fishing.update(payload.get("fishing_seconds"))
             self.reeled.update(payload.get("reeled"))
             self.missed.update(payload.get("missed"))
+            self.landed.update(payload.get("landed"))
+            self.escaped.update(payload.get("escaped"))
+            self.empty.update(payload.get("empty"))
             if payload.get("chat_pitch") != self.shown_pitch:
                 self._show_chat_where(payload.get("chat_pitch"))
         elif kind == "catch":
@@ -831,7 +844,7 @@ class FishingPanel:
     def _refresh(self):
         running = self.bot.running()
         if self.was_running and not running:
-            for counter in (self.fishing, self.reeled, self.missed):
+            for counter in self.counters():
                 counter.new_run()
             self.refresh_history()
         self.was_running = running
@@ -912,8 +925,16 @@ class FishingPanel:
         values["rate"].configure(text=f"{rate:.0f} an hour" if rate is not None else "-")
         values["each"].configure(text=fish_tally.format_duration(seconds / caught) if caught else "-")
         reeled, missed = int(self.reeled.total), int(self.missed.total)
-        values["reeled"].configure(text=f"{reeled}   ({missed} missed)" if reeled or missed else "-")
-        values["success"].configure(text=success_text(reeled, missed, self.status))
+        landed, escaped, empty = int(self.landed.total), int(self.escaped.total), int(self.empty.total)
+        pending = int((self._live_status() or {}).get("pending", 0))
+        if self.status is not None and "landed" not in self.status:
+            landed, pending = reeled, 0          #an older wow.py: it only knows key presses
+            outcome = ""
+        else:
+            outcome = f"{landed} caught, {escaped} got away, {empty} nothing; "
+        values["reeled"].configure(text=f"{reeled}   ({outcome}{missed} missed)" if reeled or missed else "-")
+        values["success"].configure(text=success_text(landed, max(0, reeled + missed - pending - landed),
+                                                      self.status))
         if self.last_catch:
             ago = time.time() - self.last_catch[0]
             values["last"].configure(text=f"{fish_tally.format_duration(ago)} ago")

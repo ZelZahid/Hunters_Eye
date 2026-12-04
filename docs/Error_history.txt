@@ -1783,3 +1783,34 @@ Lesson: A NUMBER IN A CONFIG FILE THAT DESCRIBES SOMEONE ELSE'S SCREEN IS A GUES
   measure for itself (pitch, here) should be measured from the picture and the config used only as
   the starting point. And when a log is full of a "cannot tell" that should be rare, count it:
   26 in 7 minutes was the bug report, written down before anyone asked.
+
+
+53. The fishing helper "reacted too slowly" - its eye was blind in dark water, and its success
+    rate counted key presses.
+Symptom: Zel, 2026-12-02: 16 bites reeled in, 4 fish caught in 6m44s, and the panel said a 76%
+  success rate. "It reacts too slowly to bites."
+Diagnosis: recordings/wow/wow_2026-12-02_19-40-03.log plus the four 2026-11-23/24 recordings, frame
+  by frame.
+  - Speed was not what lost the fish. In recording 4 the key acted 0.68 s after the spray and the
+    fish was caught; in recording 1 fish got away at 0.37 s as well as 0.88 s. "Your fish got
+    away!" appears on the very frame the lure vanishes, i.e. it is the answer to the press.
+  - But 13 of the 16 bites were only HEARD, about 0.5 s after the spray can be seen, because the
+    eye saw almost nothing: the log's calm-water counts were 1-2 where the recordings read 5-15. The
+    spray test was "colourless and brightness >= 95", a fixed level measured in daylight, and spray
+    is only 1.6-2x the brightness of the water around it. With the recordings darkened to 60% in
+    software it saw 0 of 9 bites, and once took the mouse pointer for one.
+  - The success rate was reeled-in / casts that ended, and "reeled in" meant "the key was pressed".
+    Whether a fish came of it was never looked at: the "got away" check only ran while fishing, and
+    by then the loop had already moved on to the next cast.
+Fix: spot_watch.SpotWatcher takes value_ratio - "bright" = value_ratio x the patch's own median
+  brightness, per frame; bobber.json sets 1.6 (9 of 9 bites from 30% to 130% brightness, 0 false
+  alarms; 1.4 fired on wave crests, 1.75 lost a third). Every reel-in now waits up to 6 s for its
+  result - loot line, "got away", or nothing - and the success rate (and the keeper that lets bites
+  go) counts catches. Each reel-in logs how many ms after the bite the key went down, and when the
+  eye missed it, what the eye saw instead. Reel-in presses are a 0.07-0.18 s tap. Cards V-320,
+  L-719, L-720, T-412.
+Lesson: A FIXED THRESHOLD ON BRIGHTNESS IS A MEASUREMENT OF ONE EVENING'S LIGHT. If the thing being
+  looked for is "brighter than its surroundings", write it as a ratio to the surroundings, and test
+  it by darkening the recordings you already have. And COUNT THE OUTCOME, NOT THE ACTION: a press is
+  only a success when something on screen says so - the app had both the "got away" detector and
+  the loot reader, and still scored itself on its own key presses.
