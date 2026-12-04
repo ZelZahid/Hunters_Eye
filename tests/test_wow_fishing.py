@@ -567,6 +567,37 @@ check("a tap is long enough for any frame rate to see it (at least two frames at
       min(taps) >= 0.066)
 check("casts are unchanged", min(casts) >= wow.KEY_HOLD_SECONDS[0] and max(casts) <= wow.KEY_HOLD_SECONDS[1])
 
+print("\nL-721  The panel and every log say which code is running: version, branch and commit")
+#Zel, 2026-12-04: "I dont know if i'm running the right version". git is stood in for, so this
+#card does not depend on the checkout it runs in.
+class FakeGit:
+    def __init__(self, describe, branch="fishing-speed", fail=False):
+        self.answers = {"describe": describe, "rev-parse": branch}
+        self.fail = fail
+
+    def __call__(self, command, **kwargs):
+        if self.fail:
+            raise FileNotFoundError("git")
+        class Done:
+            pass
+        done = Done()
+        done.stdout = self.answers[command[3]] + "\n"
+        done.returncode = 0 if self.answers[command[3]] else 128
+        return done
+
+
+cases = [("v0.027-0-g9bcbb39", "v0.027"),
+         ("v0.027-3-gddb992b", "v0.027 +3 on fishing-speed (ddb992b)"),
+         ("v0.027-3-gddb992b-dirty", "v0.027 +3 on fishing-speed (ddb992b), with unsaved edits")]
+for described, expected in cases:
+    got = wow.code_version(run=FakeGit(described))
+    check(f"{described} -> {got!r}", got == expected)
+got = wow.code_version(run=FakeGit("", fail=True))
+check(f"no git: the newest version in docs/updates.txt, marked so ({got!r})",
+      got.startswith("v0.0") and got.endswith("(no git)"))
+got = wow.code_version(run=FakeGit(""))
+check(f"not a checkout (git answers nothing): the same fallback ({got!r})", got.endswith("(no git)"))
+
 
 print(f"\n{'ALL CHECKS PASSED' if failures == 0 else str(failures) + ' CHECK(S) FAILED'}")
 sys.exit(1 if failures else 0)

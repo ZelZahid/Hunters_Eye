@@ -22,6 +22,10 @@ when the game's sound never reaches the program.
 The easiest way to run it (`pythonw wow_gui.py` on Windows for no console window). It starts and
 stops `wow.py` for you and shows, live:
 
+- **Which code is running**, next to the title and in the window's title bar: `v0.027` on a released
+  version, `v0.027 +3 on fishing-speed (ddb992b)` three commits after it on a branch, and `, with
+  unsaved edits` when files changed since the last commit. Every log starts with the same line
+  (`code: ...`), so a log can be matched to the code that wrote it.
 - **Auto-pause** — a countdown, 30 minutes by default (10 to 120 in the box next to it). When it
   reaches zero the helper pauses itself and plays three falling tones, so it never fishes on for
   hours while you are away. **Every F5 press — pause or resume — starts the 30 minutes over**, and

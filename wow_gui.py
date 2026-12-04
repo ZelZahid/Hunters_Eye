@@ -273,7 +273,8 @@ class FishingPanel:
         self.was_running = False
         self.check_output = queue.Queue()
 
-        root.title("Hunter's Eye - WoW fishing")
+        self.version = wow.code_version()
+        root.title(f"Hunter's Eye - WoW fishing - {self.version}")
         root.geometry("1040x760")
         root.minsize(860, 600)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -314,7 +315,8 @@ class FishingPanel:
     def _build_header(self):
         bar = ttk.Frame(self.root, padding=(12, 10, 12, 10), style="Header.TFrame")
         bar.pack(fill="x")
-        ttk.Label(bar, text="WoW fishing", style="Title.TLabel").pack(side="left", padx=(0, 18))
+        ttk.Label(bar, text="WoW fishing", style="Title.TLabel").pack(side="left", padx=(0, 6))
+        ttk.Label(bar, text=self.version, style="HeaderCaption.TLabel").pack(side="left", padx=(0, 18))
         self.state_dot = tk.Label(bar, text="●", font=("TkDefaultFont", 16), background=HEADER_BG)
         self.state_dot.pack(side="left")
         self.state_label = ttk.Label(bar, text="", style="State.TLabel")

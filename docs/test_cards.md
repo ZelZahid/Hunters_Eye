@@ -358,6 +358,7 @@ Code under test: routes/fishing.py, routes/fish_tally.py, wow.py
 | L-718 | The success rate is kept in its band: bites are let go only near the top, never two in a row, reeled in late | test_wow_fishing.py | **new** |
 | L-719 | A reel-in is not a catch: each is filed as caught, got away or nothing, and the success rate counts catches | test_wow_fishing.py | **new** |
 | L-720 | A reel-in is a quick tap; a cast keeps the slower press | test_wow_fishing.py | **new** |
+| L-721 | The panel and every log say which code is running: version, branch and commit | test_wow_fishing.py | **new** |
 
 ## A — Actions
 

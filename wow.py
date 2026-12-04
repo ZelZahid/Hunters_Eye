@@ -69,6 +69,7 @@ import json
 import queue
 import random
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -129,6 +130,39 @@ LOG_FOLDER = Path(__file__).resolve().parent / "recordings" / "wow"   #gitignore
 #This PC's own files, next to the logs (gitignored, so a `git pull` never touches them):
 USER_CHAT_CONFIG = LOG_FOLDER / "chat.json"        #the chat box, if it is not where the default says
 USER_PRICES = LOG_FOLDER / "fish_prices.json"      #new fish, and prices typed into the GUI
+CHANGELOG = Path(__file__).resolve().parent / "docs" / "updates.txt"
+
+
+def code_version(folder=None, run=subprocess.run):
+    """Which code this is, for the panel's title and the top of every log - so "am I running the
+    new code?" is answered by looking, not by remembering which folder was opened.
+
+    'v0.027' on a tagged version; 'v0.027 +3 on fishing-speed (ddb992b)' three commits after it on
+    a branch; ', with unsaved edits' when files were changed since the last commit. Without git
+    (or outside a checkout): the newest version in docs/updates.txt, marked '(no git)'."""
+    folder = Path(folder or Path(__file__).resolve().parent)
+    hidden = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def git(*args):
+        done = run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=5,
+                   creationflags=hidden)
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    try:
+        described = git("describe", "--tags", "--match", "v*", "--long", "--dirty")
+        branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    except (OSError, subprocess.SubprocessError):
+        described = branch = ""
+    found = re.match(r"^(v[\d.]+)-(\d+)-g([0-9a-f]+)(-dirty)?$", described)
+    if found:
+        tag, ahead, commit, dirty = found.groups()
+        text = tag if ahead == "0" else f"{tag} +{ahead} on {branch or '?'} ({commit})"
+        return text + (", with unsaved edits" if dirty else "")
+    try:
+        versions = re.findall(r"^(0\.\d{3})\s", CHANGELOG.read_text(encoding="utf-8"), re.MULTILINE)
+    except OSError:
+        versions = []
+    return f"v{max(versions)} (no git)" if versions else "unknown version"
 HISTORY = LOG_FOLDER / "catches.csv"               #every catch ever counted, one row each
 #A loot line that shows up this soon after pausing is the fish reeled in just before: still counted.
 PAUSE_GRACE_SECONDS = 3.0
@@ -1266,6 +1300,7 @@ def run(dry_run, control=False, auto_pause_minutes=None, success_band=None):
     log_path = open_log_file("wow")
     if log_path:
         log(f"log file: {log_path}")
+    log(f"code: {code_version()}")
     if source is not None:
         log(f"listening to: {source.device_name} ({source.sample_rate} Hz)")
     log(f"watching the lure: {'yes' if eye is not None else 'no'}")
