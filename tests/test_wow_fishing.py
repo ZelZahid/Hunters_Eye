@@ -329,6 +329,36 @@ check("no frame at all is 'cannot tell': (None, None)", eye.look(None, (0, 0), 1
 #alarms - see docs/wow_fishing.md.
 
 
+print("\nV-320  In dark water (night) the same bites are seen at the same moment, and the pointer is still not a bite")
+#Zel's 2026-12-02 run read 'calm water 1' where the recordings read 5-15: a darker scene. The same
+#strips darkened in software stand in for it. A fixed brightness cut-off (the old V >= 95) went
+#blind at 60% - every bite then waited for the splash SOUND, about half a second later.
+
+
+def darkened_bites(eye, name, gain):
+    origin, start, _bite = LURE_STRIPS[name]
+    eye.lose()
+    bites = []
+    for i, frame in enumerate(strip_frames(name)):
+        dark = np.clip(frame.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+        if eye.look(dark, origin, 1920, start + i / 10)[1]:
+            bites.append(round(start + i / 10, 1))
+    return bites
+
+
+check(f"the shipped bobber.json judges brightness against the water's own (value_ratio "
+      f"{eye.spot.value_ratio})", eye.spot.value_ratio is not None)
+for gain in (0.6, 0.4, 0.3):
+    for name, (_origin, _start, bite) in LURE_STRIPS.items():
+        bites = darkened_bites(eye, name, gain)
+        check(f"at {gain:.0%} brightness, {name}: {'one bite at ' + str(bite) if bite else 'no bite'} ({bites})",
+              bites == ([bite] if bite is not None else []))
+fixed = wow.load_bobber_eye()
+fixed.spot.value_ratio = None
+blind = darkened_bites(fixed, "lure_bite_v4.png", 0.6)
+check(f"...where the old fixed cut-off sees nothing at 60% ({blind}) - the bug this card guards", blind == [])
+
+
 print("\nL-709  A splash right after the bar appears is the lure landing, not a bite: ignored, and said so")
 loop = make_loop()
 loop.start(0.0, bar=False)
@@ -459,6 +489,115 @@ check("--success-rate reads '85-95', '85-95%', 'off'; refuses '95-85' and '0-90'
       wow.parse_success_band("85-95") == (85, 95) and wow.parse_success_band("85-95%") == (85, 95)
       and wow.parse_success_band("off") == (100, 100)
       and _raises(lambda: wow.parse_success_band("95-85")) and _raises(lambda: wow.parse_success_band("0-90")))
+
+print("\nL-719  A reel-in is not a catch: each is filed as caught, got away or nothing, and the success rate counts catches")
+#Zel's 2026-12-02 run: 16 reeled in, 4 caught - and the old rate said 76%, because it counted presses.
+loop = make_loop(confirm_catches=True)
+loop.start(0.0, bar=True)
+check("a bite reels in, and the reel-in waits for its result",
+      loop.decide(5.0, bar=True, splash=True) == fishing.PRESS and loop.pending is not None)
+check("...which is neither a success nor a failure yet", loop.success_counts() == (0, 0))
+check("a loot line files it as caught", loop.caught(5.6) and loop.landed == 1 and loop.pending is None
+      and "caught" in loop.lines[-1])
+check("a second loot line from the same catch (a fish and a junk item) changes nothing",
+      loop.caught(5.7) is False and loop.landed == 1)
+loop.start(10.0, bar=True)
+loop.decide(15.0, bar=True, splash=True, got_away=False)
+check("'Your fish got away!' after the press files it as got away",
+      loop.decide(15.2, bar=False, got_away=True) is None and loop.escaped == 1 and loop.pending is None
+      and "got away" in loop.lines[-1])
+check("...and is not counted a second time as a miss", loop.misses == 0)
+loop.start(20.0, bar=True)
+loop.decide(25.0, bar=True, splash=True)
+run_until(loop, 25.05, 25.0 + loop.outcome_seconds + 0.1, bar=False, got_away=False)
+check(f"neither within {loop.outcome_seconds:.0f} s: filed as nothing, and the log says what that can mean",
+      loop.empty == 1 and loop.pending is None and any("did not see" in line for line in loop.lines))
+check(f"so 3 reeled in, 1 caught: success rate 1 of 3 ({loop.success_counts()}), not 3 of 3",
+      loop.catches == 3 and loop.success_counts() == (1, 2))
+loop = make_loop(confirm_catches=True, outcome_seconds=30.0)
+loop.start(0.0, bar=True)
+loop.decide(5.0, bar=True, splash=True)
+cast = loop.cast_at
+loop.decide(cast, bar=False)                            #recast...
+loop.decide(cast + 0.5, bar=True)
+loop.decide(cast + 3.0, bar=True, splash=True)          #...and the next bite before a result
+check("a new reel-in before the last one's result: the last one is filed as nothing",
+      loop.empty == 1 and loop.pending is not None and loop.pending["number"] == 2)
+loop = make_loop(confirm_catches=False)
+loop.start(0.0, bar=True)
+loop.decide(5.0, bar=True, splash=True, got_away=False)
+run_until(loop, 5.05, 5.0 + loop.outcome_seconds + 0.1, bar=False, got_away=False)
+check("with no chat to read, a reel-in that did not visibly get away is taken as caught",
+      loop.landed == 1 and loop.empty == 0)
+
+
+class Recorder(Keeper):
+    def let_go(self, caught, failed):
+        self.asked = (caught, failed)
+        return False
+
+
+keeper = Recorder(0.9, 0.99)
+loop = make_loop(confirm_catches=True, keeper=keeper)
+loop.start(0.0, bar=True)
+loop.decide(5.0, bar=True, splash=True, got_away=False)
+loop.decide(5.3, bar=False, got_away=True)              #got away
+loop.start(10.0, bar=True)
+loop.decide(15.0, bar=True, splash=True)
+check(f"the success-rate keeper judges caught/failed, not pressed/missed (asked {keeper.asked})",
+      keeper.asked == (0, 1))
+loop = make_loop(confirm_catches=True, keeper=AlwaysLetGo())
+loop.start(0.0, bar=True)
+loop.decide(5.0, bar=True, splash=True)
+late = loop.late_press_at
+loop.decide(late, bar=True)
+check("a bite let go that is caught anyway (reeled in late, still in time) counts as caught - the rate "
+      "is what really happened", loop.caught(late + 0.5) and loop.success_counts() == (1, 0))
+
+
+print("\nL-720  A reel-in is a quick tap; a cast keeps the slower press")
+rng = random.Random(4)
+taps = [wow.hold_time(rng, reel=True) for _ in range(2000)]
+casts = [wow.hold_time(rng) for _ in range(2000)]
+check(f"reel-in taps stay in {wow.REEL_KEY_HOLD_SECONDS} s ({min(taps):.3f}-{max(taps):.3f}), "
+      f"and vary ({len(set(round(h, 2) for h in taps))} distinct)",
+      wow.REEL_KEY_HOLD_SECONDS[0] <= min(taps) and max(taps) <= wow.REEL_KEY_HOLD_SECONDS[1]
+      and len(set(round(h, 2) for h in taps)) > 8)
+check("a tap is long enough for any frame rate to see it (at least two frames at 30 fps)",
+      min(taps) >= 0.066)
+check("casts are unchanged", min(casts) >= wow.KEY_HOLD_SECONDS[0] and max(casts) <= wow.KEY_HOLD_SECONDS[1])
+
+print("\nL-721  The panel and every log say which code is running: version, branch and commit")
+#Zel, 2026-12-04: "I dont know if i'm running the right version". git is stood in for, so this
+#card does not depend on the checkout it runs in.
+class FakeGit:
+    def __init__(self, describe, branch="fishing-speed", fail=False):
+        self.answers = {"describe": describe, "rev-parse": branch}
+        self.fail = fail
+
+    def __call__(self, command, **kwargs):
+        if self.fail:
+            raise FileNotFoundError("git")
+        class Done:
+            pass
+        done = Done()
+        done.stdout = self.answers[command[3]] + "\n"
+        done.returncode = 0 if self.answers[command[3]] else 128
+        return done
+
+
+cases = [("v0.027-0-g9bcbb39", "v0.027"),
+         ("v0.027-3-gddb992b", "v0.027 +3 on fishing-speed (ddb992b)"),
+         ("v0.027-3-gddb992b-dirty", "v0.027 +3 on fishing-speed (ddb992b), with unsaved edits")]
+for described, expected in cases:
+    got = wow.code_version(run=FakeGit(described))
+    check(f"{described} -> {got!r}", got == expected)
+got = wow.code_version(run=FakeGit("", fail=True))
+check(f"no git: the newest version in docs/updates.txt, marked so ({got!r})",
+      got.startswith("v0.0") and got.endswith("(no git)"))
+got = wow.code_version(run=FakeGit(""))
+check(f"not a checkout (git answers nothing): the same fallback ({got!r})", got.endswith("(no git)"))
+
 
 print(f"\n{'ALL CHECKS PASSED' if failures == 0 else str(failures) + ' CHECK(S) FAILED'}")
 sys.exit(1 if failures else 0)

@@ -22,8 +22,9 @@ HOW, in order (each step measured on a real WoW chat box, see docs/wow_fishing.m
      can be dark water or bright fog; a fixed brightness threshold works on one and not the other.
   2. Lines: rows of text sit at a fixed pitch, with a near-empty pixel row between them. The phase
      is the offset where those gap rows hold the least ink, so lines are cut exactly between
-     glyphs even when descenders almost touch the next line. A line cut off by the box's top or
-     bottom edge is ignored until it is whole.
+     glyphs even when descenders almost touch the next line. Once chosen, the cut stays where it
+     is while it still falls in a gap, so two looks are cut alike (line_phase). A line cut off by
+     the box's top or bottom edge is ignored until it is whole.
   3. Matching: two lines are "the same" when their ink correlates (TM_CCOEFF_NORMED, a couple of
      pixels of slack). Correlation ignores brightness, so a line that is FADING OUT (WoW fades old
      chat) still matches itself.
@@ -68,6 +69,10 @@ INK_THRESHOLD = 60        #top-hat value of a glyph stroke; the gaps between lin
 MATCH_THRESHOLD = 0.75    #same line, two frames apart, over moving grass: 0.90-1.00 measured;
                           #different lines, even sharing "Cerellean Whiteclaw says:": at most 0.58
 SLACK_PX = 2              #how far a line may sit from where it was and still match itself
+EMPTY_RATIO = 1.6         #a fresh cut: offsets up to 1.6x the emptiest (+1 px) are gap rows too
+KEEP_GAP = 0.1            #the last cut is kept while its rows hold at most this share of the ink
+                          #range (gaps measured 4-8% of it, rows inside lines 60-100%)
+PITCH_MIN_LINES = 4       #estimate_pitch() answers only from this many lines (see there)
 MAX_UNALIGNED_LINES = 3   #a picture that matches nothing old may still be new lines arriving in an
                           #emptied box - but only a few (one message, wrapped). More is "cannot tell".
 
@@ -97,16 +102,33 @@ def ink_image(frame, pitch, dark_text=False):
     return cv.morphologyEx(np.ascontiguousarray(gray), cv.MORPH_TOPHAT, kernel)
 
 
-def line_phase(profile, pitch):
+def line_phase(profile, pitch, keep=None):
     """The offset (0..pitch-1) of the gap rows: where the rows pitch apart hold the least ink.
 
     With wide gaps (a document's widely spaced lines) several offsets are equally empty; the MIDDLE
     of that run is taken, so a line is never cut at its very first or last pixel row and the cut
     lands in the same place on every frame.
+
+    keep: the phase used on the last picture. It is kept while it still falls in a gap - its rows
+    hold at most KEEP_GAP of the way from the emptiest offset to the fullest - so the cut does not
+    move unless it has to. Without this the cut hopped: WoW's chat on Zel's 2026-12-03 recording
+    had 5 near-empty offsets (5-8 stroke pixels, against 80-150 inside lines), and which one was
+    the very emptiest changed as the top line faded. The cut moved 4 px between two looks a quarter
+    of a second apart, every line was cut differently, nothing matched itself (0.4 instead of
+    0.95+), and the box read as "cannot tell" 30 times in 80 seconds, with catches missed in those
+    gaps.
+
+    A fresh pick takes the offsets within EMPTY_RATIO of the emptiest (plus one pixel) as equally
+    empty, and the middle of that run. On the recording the 5 gap rows held 4-8 pixels and the
+    emptiest was at the run's edge; a cut there clipped the loot line's bracket ('Grouvert' for
+    'Grouper'), the middle read it right. Where one offset is clearly the gap (2 against 11-14 on
+    the owner's screenshot, the rows either side being descenders), it alone counts.
     """
     cost = [float(profile[p::pitch].mean()) if profile[p::pitch].size else 0.0 for p in range(pitch)]
     lowest = min(cost)
-    empty = [c <= lowest + 1e-9 for c in cost]
+    if keep is not None and 0 <= keep < pitch and max(cost) > lowest             and cost[keep] <= lowest + KEEP_GAP * (max(cost) - lowest):
+        return keep
+    empty = [c <= lowest * EMPTY_RATIO + 1.0 + 1e-9 for c in cost]
     if all(empty):
         return 0
     #The longest run of equally-empty offsets, going round the circle (offset pitch-1 is next to 0).
@@ -122,8 +144,14 @@ def line_phase(profile, pitch):
     return (best_start + (best_length - 1) // 2) % pitch
 
 
-def estimate_pitch(frame, low=10, high=48):
-    """The line pitch of a picture of text, in pixels, or None if it cannot tell (no lines, or one).
+def estimate_pitch(frame, low=10, high=48, min_lines=PITCH_MIN_LINES):
+    """The line pitch of a picture of text, in pixels, or None if it cannot tell (fewer than
+    `min_lines` lines of text at the pitch it found).
+
+    WHY A MINIMUM: a repeat needs repeats to be seen. With one line the best "pitch" is the spacing
+    of the letters' strokes (10-11 px), with three it was 21 more often than 18 (97 of 104 looks).
+    Measured over Zel's two 2026-12-03 recordings at the real 18 px: 4 to 9 lines gave 18 on all
+    1234 looks. A reader that switched to the 10 or 21 lost the box and missed the catch.
 
     For setting the box up once - the live reader takes the pitch as a number, because a guess made
     on every frame could change its mind between two frames. Measured: 18 on WoW's chat at
@@ -148,12 +176,20 @@ def estimate_pitch(frame, low=10, high=48):
     for divisor in (3, 2):
         smaller = int(round(best / divisor))
         if smaller in scores and scores[smaller] >= 0.6 * scores[best]:
-            return smaller
+            best = smaller
+            break
+    if len(split_lines(frame, best)) < min_lines:
+        return None
     return best
 
 
-def split_lines(frame, pitch, ink=None, dark_text=False):
-    """The whole lines of text in a picture, top to bottom, as Line objects."""
+def split_lines(frame, pitch, ink=None, dark_text=False, keep_phase=None):
+    """The whole lines of text in a picture, top to bottom, as Line objects.
+
+    keep_phase: the cut used last time (Line.top % pitch), kept for MATCHING if it still falls in
+    a gap (see line_phase). Each line's picture, the one that is read, is still cut at this
+    picture's own best gap: a kept cut is the right one for comparing two looks, but it can drift
+    to the edge of the gap and clip a bracket or a descender, which OCR then misreads."""
     if frame is None or frame.size == 0 or frame.ndim not in (2, 3):
         return []
     if ink is None:
@@ -163,7 +199,9 @@ def split_lines(frame, pitch, ink=None, dark_text=False):
     profile = strokes.sum(axis=1)
     if height < pitch:
         return []
-    phase = line_phase(profile, pitch)
+    phase = line_phase(profile, pitch, keep_phase)
+    #How far this picture's own best cut is from the one used, the short way round (-pitch/2..).
+    shift = (line_phase(profile, pitch) - phase + pitch // 2) % pitch - pitch // 2
     min_ink = 2 * pitch                  #a short real line ("apart...") has 150+; noise under 40
     padded = cv.copyMakeBorder(ink, SLACK_PX, SLACK_PX, 0, 0, cv.BORDER_CONSTANT, value=0)
     lines = []
@@ -174,8 +212,9 @@ def split_lines(frame, pitch, ink=None, dark_text=False):
         #Faint ink is zeroed before matching: it is the background (grass, waves) showing through,
         #and it changes as the camera moves. Measured on a short line over grass, same text in
         #two frames: 0.69 with it, 0.90 without; different lines stay under 0.58 either way.
+        read_top = min(max(0, top + shift), height - pitch)
         lines.append(Line(top, np.where(band > INK_THRESHOLD, band, 0).astype(np.float32),
-                          frame[top:top + pitch]))
+                          frame[read_top:read_top + pitch]))
     return lines
 
 
@@ -223,7 +262,8 @@ class TextFeed:
         self.ambiguous = False
         if frame is None or frame.size == 0:
             return None
-        current = split_lines(frame, self.pitch, dark_text=self.dark_text)
+        keep = self.lines[0].top % self.pitch if self.lines else None
+        current = split_lines(frame, self.pitch, dark_text=self.dark_text, keep_phase=keep)
         previous = self.lines
         if previous is None:
             self.lines = current

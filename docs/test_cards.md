@@ -124,6 +124,7 @@ Code under test: wow.py, assets/wow/*.json (through core/presence.py)
 | V-317 | The lure is found by the cog over it - on different water, light and camera - and not where there is none | test_wow_fishing.py | **new** |
 | V-318 | A real bite is seen at the moment it happens, once, and a pointer crossing the lure is not a bite | test_wow_fishing.py | **new** |
 | V-319 | Loot lines are read off real chat: the screenshot's three, and the recording's two as they arrive | test_wow_catches.py | **new** |
+| V-320 | In dark water (night) the same bites are seen at the same moment, and the pointer is still not a bite | test_wow_fishing.py | **new** |
 
 ### V-4xx  Text and OCR
 
@@ -160,6 +161,9 @@ Code under test: core/text_feed.py
 | V-420 | Chat lines 16 px apart (a smaller font) are measured and read at 16, so every catch is counted | test_wow_catches.py | **new** |
 | V-421 | Guild chat is green too, but not the loot green - it is never read as a loot line | test_wow_catches.py | **new** |
 | V-422 | A line fading out, or a streak behind the empty top of the box, does not lose the box | test_wow_catches.py | **new** |
+| V-423 | A catch that arrives with a skill-up line in an almost empty box is counted - the pitch is not guessed from 1-3 lines | test_wow_catches.py | **new** |
+| V-424 | The line cut holds still while the top line fades, so the box never loses its place | test_wow_catches.py | **new** |
+| V-425 | Lines of uneven height (icons) never switch a box that reads fine to a 'measured' pitch | test_wow_catches.py | **new** |
 
 ### V-5xx  Image search (template matching)
 
@@ -352,6 +356,9 @@ Code under test: routes/fishing.py, routes/fish_tally.py, wow.py
 | L-716 | Auto-pause: after N minutes with no F5, never while paused, and every F5 starts it over | test_wow_catches.py | **new** |
 | L-717 | The one case pixels cannot settle: a reeled-in bite and a box of repeats counts one more; a fish that got away does not | test_wow_catches.py | **new** |
 | L-718 | The success rate is kept in its band: bites are let go only near the top, never two in a row, reeled in late | test_wow_fishing.py | **new** |
+| L-719 | A reel-in is not a catch: each is filed as caught, got away or nothing, and the success rate counts catches | test_wow_fishing.py | **new** |
+| L-720 | A reel-in is a quick tap; a cast keeps the slower press | test_wow_fishing.py | **new** |
+| L-721 | The panel and every log say which code is running: version, branch and commit | test_wow_fishing.py | **new** |
 
 ## A — Actions
 
@@ -501,3 +508,4 @@ Code under test: wow_gui.py, wow.py --control
 | T-409 | Pause sends the same toggle as F5; the header follows wow.py's answer | test_wow_panel.py | **new** |
 | T-410 | Every word the panel sends is one wow.py --control answers to | test_wow_panel.py | **new** |
 | T-411 | The success rate is shown, the band typed in Setup reaches wow.py at once, and the measured chat pitch is shown | test_wow_panel.py | **new** |
+| T-412 | The success rate counts fish caught, not key presses, and the card says what became of each reel-in | test_wow_panel.py | **new** |
