@@ -686,8 +686,10 @@ class ChatReader:
     with WoW's default chat font), but a smaller chat font makes it 16, and lines cut 2 px off
     drift further off on every line - the box then stops lining up with itself and catches are
     missed (2 of 3, on the owner's chat, 2026-11-25). So whenever the box changed (a new line, or
-    "cannot tell"), the pitch is measured off the picture (text_feed.estimate_pitch, ~2 ms), and
-    when PITCH_VOTES measurements in a row agree on another pitch, reading restarts at that one.
+    "cannot tell"), the pitch is measured off the picture (text_feed.estimate_pitch, ~2 ms; it
+    answers only when the box holds 4+ lines - off fewer it "measured" 10 and 21 and lost a catch,
+    EH#54), and when PITCH_VOTES measurements in a row agree on another pitch, reading restarts at
+    that one.
     Until one measurement has agreed with the pitch in use, every look measures (so a wrong pitch
     is fixed within half a second of starting, not at the first catch).
 

@@ -80,8 +80,13 @@ detector that knows nothing about WoW, works out which lines are new:
    the smaller font Zel's chat had on 2026-11-25. So the pitch in `chat.json` is only the starting
    guess: `wow.py` measures it off the chat picture (`text_feed.estimate_pitch`, about 2 ms) on
    every look until a picture agrees with it, and again whenever the box changes, and switches when
-   two measurements in a row agree on another pitch (the log says so). They are cut where the gap
-   rows hold the least ink; a line cut off by the box's edge is left alone until it is whole.
+   two measurements in a row agree on another pitch (the log says so). It is only measured off **4
+   or more lines**: one line "measured" 10 px (the spacing of its letters), three lines 21 more
+   often than 18, and on 2026-12-03 each wrong switch lost a catch (EH#54). They are cut in the
+   middle of the gap rows, and the cut **stays put** while it is still in a gap: with five almost
+   empty rows between lines, "the emptiest" changed as old lines faded, the cut hopped 4 px and the
+   box lost itself 30 times in 80 s. Each new line is still read at the picture's own best cut. A
+   line cut off by the box's edge is left alone until it is whole.
 3. **Matching.** A line matches itself in the next picture by correlation of its ink, faint ink
    (the background showing through) zeroed first. Measured: the same line two frames apart over
    moving grass 0.90-1.00, a line fading to 60% still matches; different lines at most 0.58, loot
@@ -395,6 +400,27 @@ On 2026-12-02, 13 of 16 bites were only heard, because the eye was blind in the 
 writes its own timing to the log - `key down for #3: bite seen 42 ms before` - and, when the eye did
 not see it, what the eye saw instead (its peak spray against what a bite needs, and its brightness
 cut-off). Every 10 s the log also says how many looks a second the eye really managed.
+
+### Zel's runs of 2026-12-03: reaction is not what loses fish any more
+
+Two recordings with their logs (23-19-12 and 23-23-02), every bite matched frame by frame. The eye
+saw all 13 bites of the second run, the key acted 7-21 ms after it did, and the lure vanished
+0.10-0.21 s after the spray began - for the fish that got away exactly as for the fish caught:
+
+| run | bites | caught | got away | key acted after the spray |
+|---|---|---|---|---|
+| 23-19-12 (skill 5-7) | 8 | 3 | 5 (2 of them only heard, pressed 0.8-2.6 s late) | 0.14-0.21 s when seen |
+| 23-23-02 (skill 8-13) | 12 in the video, 13 in the log | 8 | 5 | 0.10-0.21 s |
+
+"Your fish got away!" appears on the frame the key acts. With the press as fast as it is, what
+decides it is the **fishing skill**: WoW lets a fish get away now and then until your skill reaches
+the zone's "no get-away" level (for Darkshore, 75 in Classic-era lists - check it for your game
+version). At skill 5-13 the misses will keep coming whatever the timing; they drop as the skill
+rises (each catch here raised it by one). A better pole or a lure adds to the skill for this.
+
+The yellow text in the middle of the screen in this video is quest progress ("Darkshore Grouper:
+2/6"), not a miss message, and it is never read as one (the "got away" check looks for its own
+letters). The panel's count was what was wrong: it said 7 caught, the video shows 8 (EH#54).
 
 ## What the reference video showed
 

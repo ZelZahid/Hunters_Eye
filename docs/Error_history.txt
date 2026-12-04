@@ -1814,3 +1814,33 @@ Lesson: A FIXED THRESHOLD ON BRIGHTNESS IS A MEASUREMENT OF ONE EVENING'S LIGHT.
   it by darkening the recordings you already have. And COUNT THE OUTCOME, NOT THE ACTION: a press is
   only a success when something on screen says so - the app had both the "got away" detector and
   the loot reader, and still scored itself on its own key presses.
+
+
+54. The chat reader missed catches when a skill-up line arrived with the loot - it "measured" the
+    line pitch off one or three lines, and its line cut hopped as old lines faded.
+Symptom: Zel, 2026-12-03, with a video: the panel said 7 caught of 13 reeled in (54%); "I feel like
+  it inaccurately still reports how many fish I got." In the video, 8 loot lines arrive.
+Diagnosis: the chat reader replayed over the video at 4 looks a second (as wow.py looks), every
+  reel-in matched to the frames.
+  - Got-aways were not the problem: all 13 bites were seen, the key acted 7-21 ms later, and the
+    fish that got away were seen and pressed exactly as fast as the ones caught.
+  - The box held one line ("... has come online"). estimate_pitch() found "10 px" in it - the
+    spacing of the letters' strokes - and two looks agreeing switched the reader to 10. Then
+    "21" off three lines. Each switch threw the box away ("changed all at once"), and the Grouper
+    that arrived with "Your skill in Fishing has increased to 9." in that moment was filed as
+    "nothing". At low skill nearly every catch brings a skill-up line, so catches arrive two lines
+    at a time. Over both videos: 1-3 lines gave a wrong pitch on 133 of 466 looks, 4-9 lines gave
+    18 on all 1234.
+  - Later the box was full and its top line fading. Five pixel rows between lines were nearly empty
+    (4-8 stroke pixels against 80-150 in a line); which one was the very emptiest changed as the
+    line faded, so the cut hopped 4 px between looks, no line matched itself (0.4 instead of 0.95),
+    and the box was "cannot tell" 30 times in 80 s. A cut at the edge of the gap also clipped the
+    closing bracket ('Darkshore Grouvert').
+Fix: core/text_feed.py - estimate_pitch() answers only from 4+ lines; a new picture keeps the last
+  cut while that cut is still a gap (KEEP_GAP), a fresh cut is the middle of the near-empty rows
+  (EMPTY_RATIO), and each line is READ at the picture's own best cut. Replayed: 8 of 8 catches and
+  3 of 3 in the other video, every name read with its bracket closed, no "lost" at all; the four
+  November recordings count the same as before. Cards V-423 and V-424 on frames of the video.
+Lesson: A PERIOD NEEDS REPEATS TO BE MEASURED. One line of text has a period too - its letters'.
+  And WHEN SEVERAL ANSWERS ARE EQUALLY GOOD, PICK THE SAME ONE AS LAST TIME: "the emptiest row"
+  among five almost-empty rows is noise, and an answer chosen by noise changes between frames.
