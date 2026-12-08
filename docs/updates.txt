@@ -11,6 +11,12 @@ that tag rather than guessing from commit history - that's what these are for.
 ------------------------------------------------------------------------------
 AT A GLANCE - newest first. Full entries are below, oldest first.
 ------------------------------------------------------------------------------
+0.028  FISHING SEES IN THE DARK AND COUNTS WHAT IT REALLY CAUGHT: the lure
+       watcher's "bright" is relative to the water (it was blind at night),
+       reel-ins are quick taps, and the success rate counts loot lines, not
+       key presses - each reel-in is caught, got away, or nothing. The chat
+       reader no longer loses catches to skill-up lines, fading lines or
+       taller icon lines. The panel shows which code is running.
 0.027  EVERY CATCH COUNTED: the chat's line spacing is measured, not assumed
        (Zel's smaller chat font is 16 px, not 18 - 2 of 3 Snappers were
        missed), and guild chat is no longer taken for loot. Catch times in
@@ -1799,3 +1805,47 @@ Zel tried it in game: "works well".
 
 New: cards V-420..V-422, L-718, T-411; fixtures chat_pitch16_loot.png and
 chat_guild_pitch16.png (his own chat). No new dependencies.
+
+0.028 - 2026-12-07
+------------------------------------------------------------------------------
+Zel, 2026-12-02: "the program is not catching the fish fast enough. claims to
+have caught 16 of 21." Then two recordings and a screenshot of catches the
+panel did not count.
+
+SPEED (EH#53). Measured on the recordings, a press 0.68 s after the bite
+still caught, so speed alone did not lose fish - but the lure watcher was
+blind in dark water: its fixed brightness cut-off (95) saw 0 of 9 bites with
+the recordings darkened to 60%, so at night every bite waited ~0.5 s for the
+sound. core/spot_watch.SpotWatcher gained value_ratio: "bright" = 1.6x the
+patch's own median brightness (9 of 9 bites at 100%, 50% and 30%). On Zel's
+2026-12-03 runs the eye saw all 13 bites and the key went down 7-21 ms later.
+The reel-in press is now a quick tap (0.07-0.18 s); a cast keeps 0.2-0.6 s.
+Each reel-in logs its timing ("key down for #3: bite seen 12 ms before").
+
+WHAT A REEL-IN BROUGHT. routes/fishing files each reel-in, within 6 s, as
+caught (a loot line), got away ("Your fish got away!" appears on the frame
+the key acts) or nothing. The success rate is casts that caught / casts that
+ended - it used to count key presses (16 pressed, 4 caught read as 76%). The
+session card reads "16 (4 caught, 3 got away, 9 nothing; 5 missed)". The fish
+that got away were pressed exactly as fast as the ones caught: that is WoW's
+fishing-skill roll (Darkshore stops it around skill 75), not speed.
+
+THE CHAT READER (EH#54, EH#55). On the 2026-12-03 video the panel said 7
+caught, the video shows 8: at low skill a catch posts a skill-up line and the
+loot line together; the reader "measured" a pitch of 10 off one line and 21
+off three, and lost the box. Then a full box with its top line fading made
+the line cut hop 4 px ("cannot tell" 30 times in 80 s). On 2026-12-04 a chat
+with a friend's online/offline lines (an icon makes them 4-6 px taller) was
+measured at 36 one second in, and nothing was counted for 1.7 minutes. Now:
+the pitch is measured only off 4+ lines and only when the box fails to line
+up; the cut stays put while it is still in a gap; each new line is read at
+the picture's own best cut. Replayed on all six recordings: 8 of 8 and 3 of
+3 on December's, November's unchanged.
+
+WHICH CODE IS RUNNING. The panel's header and title bar, and the top of
+every log, say e.g. "v0.028" or "v0.028 +2 on some-branch (abc1234)".
+
+Zel tried it in game: "this works great".
+
+New: cards V-320, V-423..V-425, L-719..L-721, T-412; fixtures from Zel's
+2026-12-03 recording and 2026-12-04 screenshot. No new dependencies.
